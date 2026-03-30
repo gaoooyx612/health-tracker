@@ -1,0 +1,2224 @@
+<!--
+  健康追踪小工具
+  ─────────────────────────────────────────
+  v14  2026-03
+  [#1]  鸡蛋单个热量 72→75kcal
+  [#2]  餐次列表按时间升序排列，无时间排末尾
+  [#3]  运动进度条改为二元逻辑（有任意打卡=100%）
+  [#4]  喝水页新增居家/外出场景切换，饮水目标联动（居家1500ml/外出700ml），评分+日报跟随，跨天保留
+  [#5]  食材页新增历史月度堆叠条形统计，按月分组，5分类色块，数据完整保留
+  ─────────────────────────────────────────
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>健康追踪</title>
+<style>
+:root {
+  --bg:         #f2f5f2;
+  --surface:    #ffffff;
+  --surface2:   #eaf5ef;
+  --border:     #daeae1;
+  --shadow:     rgba(30,60,40,.06);
+
+  --green:      #6db88e;
+  --green-dk:   #4a9971;
+  --green-lt:   #eaf5ef;
+  --green-mid:  #9dd0b4;
+
+  --orange:     #f5a623;
+  --orange-lt:  #fef4e3;
+  --red:        #e05252;
+  --red-lt:     #fde8e8;
+  --purple:     #9b72d4;
+
+  --text:       #1a2820;
+  --text-dim:   #6a8070;
+  --text-muted: #b0c4ba;
+
+  --font:    -apple-system,'PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif;
+  --font-num:'SF Pro Display','DIN Alternate','Arial Rounded MT Bold',var(--font);
+  --r:       16px;
+  --nav-h:   calc(60px + env(safe-area-inset-bottom,0px));
+}
+
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--text);font-family:var(--font);min-height:100vh;max-width:430px;margin:0 auto;overflow-x:hidden}
+
+/* ── HEADER ── */
+.hdr{padding:20px 18px 0;display:flex;justify-content:space-between;align-items:flex-start}
+.hdate{font-size:11px;color:var(--text-dim);letter-spacing:.08em}
+.htitle{font-size:22px;font-weight:800;color:var(--text);margin-top:2px;letter-spacing:-.3px}
+.hright{text-align:right;display:flex;flex-direction:column;align-items:flex-end}
+.streak-ring{position:relative;width:54px;height:54px;flex-shrink:0}
+.streak-ring svg{width:54px;height:54px;transform:rotate(-90deg)}
+.streak-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+.streak-num{font-size:18px;font-weight:800;color:var(--orange);font-family:var(--font-num)}
+.streak-day{font-size:9px;color:var(--text-dim);margin-top:1px}
+
+/* ── PANELS ── */
+.panel{display:none;padding:14px 16px calc(var(--nav-h) + 20px)}
+.panel.active{display:block}
+
+/* ── BOTTOM NAV ── */
+.bnav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:430px;
+  background:rgba(255,255,255,.95);border-top:1px solid var(--border);
+  display:flex;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:50}
+.ni{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;transition:all .2s}
+.ni-icon{width:24px;height:24px;transition:transform .2s;display:flex;align-items:center;justify-content:center}
+.ni-icon svg{width:24px;height:24px}
+.ni.active .ni-icon{transform:scale(1.05)}
+.ni.active .ni-icon svg:not(.fill-icon){stroke:var(--green)}
+.ni.active .ni-icon .fill-icon{fill:var(--green);stroke:none!important}
+.ni-lbl{font-size:10px;color:var(--text-dim)}
+.ni.active .ni-lbl{color:var(--green);font-weight:600}
+
+/* ── CARDS ── */
+.card{background:var(--surface);border-radius:var(--r);padding:16px;
+  border:1px solid var(--border);box-shadow:0 2px 8px var(--shadow);margin-bottom:10px}
+.sec{font-size:11px;color:var(--text-dim);letter-spacing:.07em;text-transform:uppercase;margin:16px 0 8px}
+
+/* ── TOAST ── */
+.toast{position:fixed;top:20px;left:50%;transform:translateX(-50%) translateY(-80px);
+  background:var(--text);color:#fff;padding:10px 20px;border-radius:22px;
+  font-size:13px;z-index:300;transition:transform .3s cubic-bezier(.34,1.56,.64,1);
+  white-space:nowrap;pointer-events:none}
+.toast.show{transform:translateX(-50%) translateY(0)}
+
+/* ══════════════ WATER ══════════════ */
+.water-big{font-size:54px;font-weight:700;color:var(--green-dk);line-height:1;font-family:var(--font-num)}
+.water-unit{font-size:16px;color:var(--text-dim);padding-bottom:8px}
+.water-goal-txt{font-size:12px;color:var(--text-dim);padding-bottom:8px}
+.wbar-bg{background:var(--surface2);border-radius:8px;height:7px;margin:12px 0;overflow:hidden}
+.wbar{height:100%;border-radius:8px;background:linear-gradient(90deg,var(--green-mid),var(--green));transition:width .5s cubic-bezier(.34,1.56,.64,1)}
+.wbtns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.wbtn{background:var(--green-lt);border:1px solid var(--green-mid);border-radius:11px;
+  padding:10px 2px;color:var(--green-dk);font-size:12px;font-weight:700;cursor:pointer;
+  transition:all .15s;font-family:var(--font)}
+.wbtn:active{transform:scale(.94);background:var(--green-mid)}
+.wbtn.undo{background:var(--surface2);border-color:var(--border);color:var(--text-dim)}
+.cups{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:flex-end}
+.cup-svg{cursor:pointer;transition:transform .15s}
+.cup-svg:active{transform:scale(.9)}
+
+/* Water log */
+/* Monthly spending chart */
+.month-chart-block{margin-bottom:14px}
+.month-chart-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;cursor:pointer}
+.month-chart-lbl{font-size:12px;font-weight:700;color:var(--text)}
+.month-chart-total{font-size:12px;color:var(--green-dk);font-weight:700}
+.stacked-bar{height:18px;border-radius:9px;overflow:hidden;display:flex;background:var(--surface2);border:1px solid var(--border)}
+.stacked-seg{height:100%;transition:width .4s ease;flex-shrink:0}
+.month-chart-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.legend-item{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--text-dim)}
+.legend-dot{width:8px;height:8px;border-radius:2px;flex-shrink:0}
+
+/* Scene toggle */
+.scene-toggle{display:flex;background:var(--surface2);border-radius:12px;padding:3px;gap:3px;margin-bottom:12px}
+.scene-btn{flex:1;padding:7px;border-radius:9px;border:none;background:transparent;
+  color:var(--text-dim);font-size:12px;font-weight:500;cursor:pointer;font-family:var(--font);transition:all .2s}
+.scene-btn.active{background:var(--surface);color:var(--text);border:1px solid var(--border);
+  font-weight:700;box-shadow:0 1px 4px var(--shadow)}
+
+.wlog-toggle{background:none;border:none;color:var(--green);font-size:12px;font-weight:600;cursor:pointer;font-family:var(--font);padding:0}
+.wlog-item{display:flex;align-items:center;justify-content:space-between;
+  padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+.wlog-item:last-child{border-bottom:none}
+.wlog-rm{background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer;padding:0 4px;line-height:1}
+.wlog-rm:active{color:var(--red)}
+
+/* Drinks modal */
+.drink-modal-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:12px}
+.dm-chip{background:var(--green-lt);border:1.5px solid var(--border);border-radius:11px;
+  padding:9px 4px;text-align:center;font-size:10.5px;color:var(--text-dim);line-height:1.5;
+  cursor:pointer;transition:all .15s;font-family:var(--font)}
+.dm-chip:active{transform:scale(.95)}
+.dm-chip.sel{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
+.dm-inp-row{background:var(--green-lt);border-radius:12px;padding:11px 14px;
+  display:flex;align-items:center;gap:8px;margin-bottom:8px;border:1px solid var(--border)}
+.dm-inp{border:none;background:transparent;font-family:var(--font-num);
+  font-size:20px;font-weight:700;color:var(--green-dk);width:80px;outline:none}
+.dm-hint{font-size:12px;color:var(--green-dk);margin-bottom:14px;padding-left:2px;min-height:18px}
+
+/* Progress bars */
+.prog-row{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.prog-icon{font-size:15px;width:20px;text-align:center}
+.prog-info{flex:1}
+.prog-name{font-size:12px;color:var(--text-dim);margin-bottom:3px}
+.prog-bg{background:var(--surface2);border-radius:5px;height:6px;overflow:hidden;border:1px solid var(--border)}
+.prog-fill{height:100%;border-radius:5px;transition:width .5s ease}
+
+/* ══════════════ MEALS ══════════════ */
+.meal-card{background:var(--surface);border-radius:14px;padding:13px 14px;
+  border:1px solid var(--border);box-shadow:0 1px 4px var(--shadow);margin-bottom:8px}
+.meal-card.skipped{opacity:.5}
+.meal-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.meal-meta{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-dim)}
+.mdot{width:5px;height:5px;border-radius:50%;background:var(--green)}
+.mdot.skip{background:var(--text-muted)}
+.meal-badges{display:flex;gap:5px;align-items:center}
+.mbadge{font-size:10px;padding:3px 8px;border-radius:10px;font-weight:600}
+.mb-kcal{background:var(--orange-lt);color:#b07010;border:1px solid #f5d8a0}
+.mb-anti{background:var(--green-lt);color:var(--green-dk);border:1px solid var(--green-mid)}
+.mb-skip{background:var(--surface2);color:var(--text-dim);border:1px solid var(--border)}
+.meal-body{font-size:13px;color:var(--text);line-height:1.5}
+.meal-actions{display:flex;gap:8px;margin-top:8px}
+.meal-edit-btn{background:none;border:none;color:var(--text-muted);font-size:11px;cursor:pointer;padding:0;letter-spacing:.02em}
+.meal-del-btn{background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;font-family:var(--font);padding:0}
+.meal-hint{font-size:10px;color:var(--text-muted);margin-top:3px}
+.add-meal{width:100%;padding:14px;border-radius:14px;border:1.5px dashed var(--green-mid);
+  background:var(--green-lt);color:var(--green-dk);font-size:13px;font-weight:600;
+  cursor:pointer;font-family:var(--font);transition:all .2s;margin-bottom:8px}
+.add-meal:active{background:var(--green-mid)}
+.kcal-big{font-size:36px;font-weight:800;font-family:var(--font-num);color:var(--orange);line-height:1}
+.kcal-sub{font-size:11px;color:var(--text-dim);margin-top:2px}
+
+/* ══════════════ CHECKIN 4-GRID ══════════════ */
+.grid4{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:160px;gap:10px;margin-bottom:12px}
+.g4card{background:var(--surface);border-radius:18px;padding:14px;
+  border:1px solid var(--border);box-shadow:0 2px 8px var(--shadow);
+  display:flex;flex-direction:column;overflow:hidden;height:160px;cursor:pointer}
+.g4card:active{transform:scale(.98)}
+.g4icon{font-size:22px;margin-bottom:5px;flex-shrink:0}
+.g4label{font-size:11px;color:var(--text-dim);margin-bottom:3px;flex-shrink:0}
+.g4val{font-size:20px;font-weight:800;font-family:var(--font-num);color:var(--text);line-height:1.2;flex-shrink:0}
+.g4val.good{color:var(--green-dk)}
+.g4val.warn{color:var(--orange)}
+.g4val.bad{color:var(--red)}
+.g4sub{font-size:10px;color:var(--text-dim);margin-top:2px;flex:1;overflow:hidden}
+.g4bar-bg{background:var(--surface2);border-radius:4px;height:5px;margin-top:auto;overflow:hidden;border:1px solid var(--border)}
+.g4bar-fill{height:100%;border-radius:4px;transition:width .5s ease}
+
+/* Steps input inside card */
+.g4inp-row{display:flex;gap:5px;margin-top:6px;flex-shrink:0}
+.g4inp{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:9px;
+  padding:6px 8px;color:var(--text);font-size:13px;font-family:var(--font);outline:none;min-width:0}
+.g4inp:focus{border-color:var(--green)}
+.g4btn{background:var(--green);color:#fff;border:none;border-radius:9px;
+  padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer;font-family:var(--font);white-space:nowrap}
+
+/* Sleep time inputs inside card */
+.sleep-row{display:flex;flex-direction:column;gap:4px;margin-top:4px;flex:1}
+.sleep-lbl{font-size:10px;color:var(--text-dim)}
+.sleep-inp{background:var(--surface2);border:1px solid var(--border);border-radius:9px;
+  padding:5px 8px;color:var(--text);font-size:13px;font-family:var(--font);outline:none;width:100%;font-weight:600}
+.sleep-inp:focus{border-color:var(--green)}
+
+/* ══════════════ HEATMAP ══════════════ */
+.checkin-card{background:var(--surface);border-radius:var(--r);padding:16px;
+  border:1px solid var(--border);box-shadow:0 2px 8px var(--shadow);margin-bottom:12px}
+.checkin-card-title{font-size:14px;font-weight:700;color:var(--text);margin-bottom:12px;display:flex;align-items:center;gap:6px}
+.hm-wrap{margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+.hm-lbl{font-size:11px;color:var(--text-dim);margin-bottom:8px}
+/* 每月两行：标签 24px + 16格×18px + 15间距×2px = 24+288+30 = 342px ≤ 366px */
+.hm-month-block{margin-bottom:6px}
+.hm-month-row{display:flex;align-items:center;gap:2px;line-height:0}
+.hm-month-row+.hm-month-row{margin-top:2px}
+.hm-month-lbl{font-size:10px;color:var(--text-dim);width:24px;flex-shrink:0;text-align:right;padding-right:5px;line-height:15px}
+.hm-month-spacer{width:24px;flex-shrink:0}
+.hm-cells{display:flex;gap:2px;flex-wrap:nowrap}
+.hm-cell{width:15px;height:15px;border-radius:3px;background:transparent;border:1px solid var(--border);flex-shrink:0;box-sizing:border-box}
+.hm-cell.hm-done{background:var(--green);border-color:var(--green-dk)}
+.hm-cell.hm-sleep-lt{background:var(--green-lt);border-color:var(--green-mid)}
+.hm-cell.hm-sleep-md{background:var(--green-mid);border-color:var(--green)}
+.hm-cell.hm-sleep-dk{background:var(--green-dk);border-color:var(--green-dk)}
+.hm-cell.hm-today{outline:2px solid var(--green-dk);outline-offset:1px}
+.hm-cell.hm-pad{background:var(--bg);border-color:var(--bg)}
+.sleep-time-row{display:flex;gap:10px;margin-bottom:4px}
+.sleep-time-col{flex:1}
+.sleep-lbl2{font-size:10px;color:var(--text-dim);margin-bottom:4px}
+.sq-btn{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+  padding:5px 2px;font-size:11px;color:var(--text-dim);cursor:pointer;font-family:var(--font)}
+.sq-btn.active{background:var(--green-lt);border-color:var(--green);color:var(--green-dk);font-weight:600}
+
+/* Expandable exercise / skin section below grid */
+.expand-section{background:var(--surface);border-radius:var(--r);
+  border:1px solid var(--border);box-shadow:0 2px 8px var(--shadow);
+  margin-bottom:10px;overflow:hidden}
+.expand-hdr{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;cursor:pointer}
+.expand-title{font-size:14px;font-weight:700;color:var(--text)}
+.expand-meta{font-size:12px;color:var(--text-dim)}
+.expand-body{padding:0 12px 12px;display:none}
+.expand-body.open{display:block}
+
+.ex-item{display:flex;align-items:center;gap:10px;padding:10px 4px;
+  border-bottom:1px solid var(--border);cursor:pointer;transition:all .15s}
+.ex-item:last-of-type{border-bottom:none}
+.ex-check{width:22px;height:22px;border-radius:50%;border:2px solid var(--border);
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  transition:all .2s;font-size:11px;background:var(--surface)}
+.ex-item.done .ex-check{background:var(--green);border-color:var(--green);color:#fff}
+.ex-name{font-size:13px;font-weight:500;flex:1}
+.ex-desc{font-size:11px;color:var(--text-dim);margin-top:1px}
+.ex-item.done .ex-name{color:var(--green-dk)}
+.ex-rm{background:none;border:none;color:var(--text-muted);font-size:17px;cursor:pointer;padding:0 2px}
+.ex-rm:active{color:var(--red)}
+.ex-rename{background:none;border:none;color:var(--text-muted);font-size:12px;cursor:pointer;
+  padding:0 4px;font-family:var(--font)}
+.ex-rename:active{color:var(--green-dk)}
+.ex-name-inp{background:var(--surface2);border:1px solid var(--green);border-radius:7px;
+  padding:3px 8px;font-size:13px;font-family:var(--font);color:var(--text);outline:none;width:100%}
+.custom-row{display:flex;gap:7px;margin-top:10px}
+.custom-inp{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:10px;
+  padding:9px 12px;color:var(--text);font-size:13px;font-family:var(--font);outline:none}
+.custom-inp:focus{border-color:var(--green)}
+.custom-add{background:var(--green);color:#fff;border:none;border-radius:10px;
+  padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font)}
+
+/* Skin state chips */
+.chip-wrap{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 12px;border-radius:16px;background:var(--surface2);border:1px solid var(--border);
+  color:var(--text-dim);font-size:12px;cursor:pointer;transition:all .15s;font-family:var(--font)}
+.chip.sel{background:var(--green-lt);border-color:var(--green);color:var(--green-dk);font-weight:600}
+
+/* ══════════════ FRIDGE + SHOP ══════════════ */
+.seg{display:flex;background:var(--surface2);border-radius:12px;padding:3px;gap:3px;margin-bottom:14px}
+.seg-btn{flex:1;padding:8px;border-radius:9px;border:none;background:transparent;
+  color:var(--text-dim);font-size:13px;font-weight:500;cursor:pointer;font-family:var(--font);transition:all .2s}
+.seg-btn.active{background:var(--surface);color:var(--text);border:1px solid var(--border);
+  font-weight:700;box-shadow:0 1px 4px var(--shadow)}
+
+.cat-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px;margin-bottom:10px}
+.cat-tabs::-webkit-scrollbar{display:none}
+.cat-tab{flex-shrink:0;padding:6px 12px;border-radius:14px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text-dim);font-size:12px;cursor:pointer;font-family:var(--font);transition:all .15s}
+.cat-tab.active{background:var(--green);color:#fff;border-color:var(--green);font-weight:700}
+
+.fridge-row{display:flex;gap:7px;margin-bottom:10px}
+.spend-cat{background:var(--bg);border:1px solid var(--border);border-radius:16px;
+  padding:4px 12px;font-size:12px;color:var(--text-dim);cursor:pointer;font-family:var(--font)}
+.spend-cat.active{background:var(--green-lt);border-color:var(--green);color:var(--green-dk);font-weight:600}
+.spend-item{display:flex;justify-content:space-between;align-items:center;
+  padding:7px 0;border-bottom:1px solid var(--border);font-size:13px}
+.spend-item:last-child{border-bottom:none}
+.spend-item-left{color:var(--text-dim);font-size:11px}
+.spend-item-amt{font-weight:700;color:var(--text)}
+  padding:10px 13px;color:var(--text);font-size:13px;font-family:var(--font);outline:none;min-width:0;
+  box-shadow:0 1px 4px var(--shadow)}
+.fridge-inp:focus{border-color:var(--green)}
+.fridge-add{background:var(--green);color:#fff;border:none;border-radius:11px;
+  padding:10px 15px;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font)}
+
+.ftags{display:flex;flex-wrap:wrap;gap:7px}
+.ftag{display:flex;align-items:center;gap:5px;padding:6px 11px;border-radius:14px;
+  background:var(--surface);border:1px solid var(--border);font-size:12px;box-shadow:0 1px 3px var(--shadow)}
+.ftag-cat{font-size:9px;color:var(--text-muted)}
+.ftag-rm{color:var(--text-muted);cursor:pointer;font-size:15px;line-height:1}
+.ftag-rm:active{color:var(--red)}
+
+/* Shop */
+.shop-cat{margin-bottom:12px;border-radius:14px;overflow:hidden;
+  border:1px solid var(--border);box-shadow:0 2px 8px var(--shadow)}
+.shop-hdr{padding:11px 14px;font-size:13px;font-weight:700;color:#fff;
+  display:flex;justify-content:space-between;align-items:center}
+.shop-sub{font-size:10px;opacity:.8;font-weight:400}
+.shop-items{background:var(--surface)}
+.shop-item{display:flex;align-items:center;padding:11px 14px;border-bottom:1px solid var(--border);
+  gap:10px;cursor:pointer;transition:background .15s}
+.shop-item:last-child{border-bottom:none}
+.shop-item:active{background:var(--surface2)}
+.shop-item.in-cart{background:var(--green-lt)}
+.scheck{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--border);
+  display:flex;align-items:center;justify-content:center;font-size:9px;flex-shrink:0;transition:all .2s}
+.shop-item.in-cart .scheck{background:var(--green);border-color:var(--green);color:#fff}
+.sinfo{flex:1}
+.sname{font-size:13px;font-weight:600}
+.shop-item.in-cart .sname{color:var(--green-dk)}
+.sreason{font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.4}
+.sfreq{font-size:10px;color:var(--orange);margin-top:2px;font-weight:600}
+
+.cart-wrap{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.action-btn{width:100%;padding:13px;border-radius:13px;background:var(--surface);
+  border:1px solid var(--border);color:var(--text);font-size:13px;font-weight:600;
+  cursor:pointer;font-family:var(--font);transition:all .2s;margin-bottom:6px;
+  box-shadow:0 1px 4px var(--shadow)}
+.action-btn:active{background:var(--green-lt);color:var(--green-dk)}
+.action-btn.primary{background:var(--green);color:#fff;border-color:var(--green);
+  box-shadow:0 3px 10px rgba(82,184,122,.3)}
+.action-btn.primary:active{background:var(--green-dk)}
+
+/* ══════════════ REPORT ══════════════ */
+.score-wrap{display:flex;justify-content:center;margin:14px 0 18px}
+.score-ring{position:relative;width:110px;height:110px}
+.score-ring svg{transform:rotate(-90deg)}
+.score-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.score-num{font-size:32px;font-weight:800;font-family:var(--font-num);color:var(--green-dk);line-height:1}
+.score-lbl{font-size:10px;color:var(--text-dim)}
+.rpt-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;
+  border-bottom:1px solid var(--border);font-size:13px}
+.rpt-row:last-child{border-bottom:none}
+.rkey{color:var(--text-dim);display:flex;align-items:center;gap:6px}
+.rkey svg{width:15px;height:15px;flex-shrink:0;stroke:var(--text-dim);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rval{font-weight:700}
+.rval.good{color:var(--green-dk)}
+.rval.warn{color:var(--orange)}
+.rval.bad{color:var(--red)}
+
+/* Weekly */
+.we-row{display:flex;gap:8px;margin-bottom:8px}
+.we-field{flex:1}
+.we-lbl{font-size:10px;color:var(--text-dim);margin-bottom:3px}
+.we-inp{width:100%;background:var(--surface2);border:1px solid var(--border);
+  border-radius:10px;padding:8px 11px;color:var(--text);font-size:13px;font-family:var(--font);outline:none}
+.we-inp:focus{border-color:var(--green)}
+.we-area{resize:none;height:56px}
+.we-save{background:var(--green);color:#fff;border:none;border-radius:10px;
+  padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font);margin-top:4px}
+.whi{background:var(--surface2);border-radius:12px;padding:11px 13px;
+  margin-bottom:7px;border:1px solid var(--border);font-size:12px}
+.whi-hdr{display:flex;justify-content:space-between;align-items:center;margin-bottom:5px}
+.whi-date{font-size:10px;color:var(--text-dim);font-weight:600}
+.whi-rm{background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:15px;padding:0}
+.whi-body{color:var(--text);line-height:1.6;margin-top:2px}
+
+/* ══════════════ MODAL ══════════════ */
+.modal-ov{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:100;
+  display:flex;align-items:flex-end;opacity:0;pointer-events:none;
+  transition:opacity .3s;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.modal-ov.open{opacity:1;pointer-events:all}
+.modal{background:var(--surface);border-radius:24px 24px 0 0;
+  padding:18px 18px calc(24px + env(safe-area-inset-bottom,0px));
+  width:100%;max-width:430px;margin:0 auto;
+  transform:translateY(100%);transition:transform .35s cubic-bezier(.34,1.2,.64,1);
+  border:1px solid var(--border);border-bottom:none;box-shadow:0 -4px 20px rgba(0,0,0,.1)}
+.modal-ov.open .modal{transform:translateY(0)}
+.mhandle{width:36px;height:4px;background:var(--border);border-radius:2px;margin:0 auto 16px}
+.mtitle{font-size:16px;font-weight:800;margin-bottom:14px;color:var(--text)}
+.mrow{display:flex;gap:7px;margin-bottom:10px;align-items:stretch}
+.msel{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:11px;
+  padding:10px 12px;color:var(--text);font-size:13px;font-family:var(--font);outline:none}
+.msel:focus{border-color:var(--green)}
+.minp{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:11px;
+  padding:10px 13px;color:var(--text);font-size:14px;font-family:var(--font);outline:none;
+  margin-bottom:10px;resize:none}
+.minp:focus{border-color:var(--green)}
+.minp-time{flex:1;margin-bottom:0;font-weight:600;font-size:14px}
+.now-btn{background:var(--green-lt);border:1px solid var(--green-mid);color:var(--green-dk);
+  border-radius:11px;padding:10px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font);white-space:nowrap}
+/* Auto score preview */
+.ascore-row{display:flex;gap:8px;margin-bottom:10px}
+.ascore-box{flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:11px;padding:10px 12px}
+.ascore-lbl{font-size:10px;color:var(--text-dim);margin-bottom:2px}
+.ascore-val{font-size:17px;font-weight:800;font-family:var(--font-num)}
+.ascore-hint{font-size:9px;color:var(--text-muted);margin-top:1px}
+.msave{width:100%;padding:14px;border-radius:13px;background:var(--green);color:#fff;
+  border:none;font-size:15px;font-weight:700;cursor:pointer;font-family:var(--font);margin-top:4px}
+.mskip{width:100%;padding:11px;border-radius:13px;background:var(--surface2);
+  color:var(--text-dim);border:1px solid var(--border);font-size:13px;cursor:pointer;
+  font-family:var(--font);margin-top:6px}
+.mcancel{width:100%;padding:10px;border-radius:13px;background:transparent;
+  color:var(--text-muted);border:none;font-size:13px;cursor:pointer;font-family:var(--font);margin-top:3px}
+</style>
+</head>
+<body>
+
+<!-- ═══ HEADER ═══ -->
+<div class="hdr">
+  <div>
+    <div class="hdate" id="hDate"></div>
+    <div class="htitle">健康追踪</div>
+  </div>
+  <div class="hright">
+    <div class="streak-ring">
+      <svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="22" fill="none" stroke="var(--border)" stroke-width="4"/><circle cx="27" cy="27" r="22" fill="none" stroke="var(--orange)" stroke-width="4" stroke-linecap="round" stroke-dasharray="138.2" id="streakArc" stroke-dashoffset="34.6"/></svg>
+      <div class="streak-center"><div class="streak-num" id="streakNum">1</div><div class="streak-day">天</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ WATER PANEL ═══ -->
+<div class="panel active" id="panel-water">
+  <div class="scene-toggle">
+    <button class="scene-btn active" id="sceneHome" onclick="setScene('home')">🏠 居家  目标 1500ml</button>
+    <button class="scene-btn" id="sceneOut" onclick="setScene('out')">🚶 外出  目标 700ml</button>
+  </div>
+  <div class="card">
+    <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px">今日净水量</div>
+    <div style="display:flex;align-items:flex-end;gap:6px;margin-bottom:4px">
+      <div class="water-big" id="waterAmount">0</div>
+      <div class="water-unit">ml</div>
+      <div class="water-goal-txt" id="waterGoalTxt">/ 1500ml</div>
+    </div>
+    <div id="waterImpact" style="font-size:11px;color:var(--orange);min-height:14px"></div>
+    <div class="wbar-bg"><div class="wbar" id="waterBar" style="width:0%"></div></div>
+    <div class="wbtns">
+      <button class="wbtn" onclick="addWater(100)">+100ml</button>
+      <button class="wbtn" onclick="addWater(200)">+200ml</button>
+      <button class="wbtn" onclick="addWater(300)">+300ml</button>
+      <button class="wbtn undo" onclick="undoWater()">↩ 撤销</button>
+    </div>
+    <div class="cups" id="waterCups"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;border-top:1px solid var(--border);padding-top:10px">
+      <span style="font-size:12px;color:var(--text-dim)">喝水记录明细</span>
+      <button class="wlog-toggle" onclick="toggleWaterLog()">展开 ▾</button>
+    </div>
+    <div id="waterLog" style="display:none;margin-top:6px"></div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px">今日饮料记录</div>
+    <button class="wbtn" style="width:100%;margin-bottom:8px" onclick="openDrinkModal()">＋ 记录饮料</button>
+    <div id="drinkLog" style="margin-top:4px"></div>
+  </div>
+
+  <div class="sec">今日进度</div>
+  <div class="card" style="padding:14px">
+    <div class="prog-row">
+      <div class="prog-icon">💧</div>
+      <div class="prog-info">
+        <div class="prog-name">饮水 <span id="waterPctLbl" style="color:var(--green);font-weight:600">0%</span></div>
+        <div class="prog-bg"><div class="prog-fill" id="waterProg" style="width:0%;background:linear-gradient(90deg,var(--green-mid),var(--green))"></div></div>
+      </div>
+    </div>
+    <div class="prog-row">
+      <div class="prog-icon">🍽</div>
+      <div class="prog-info">
+        <div class="prog-name">餐食记录 <span id="mealPctLbl" style="color:var(--green);font-weight:600">0%</span></div>
+        <div class="prog-bg"><div class="prog-fill" id="mealProg" style="width:0%;background:linear-gradient(90deg,var(--green),var(--green-dk))"></div></div>
+      </div>
+    </div>
+    <div class="prog-row" style="margin-bottom:0">
+      <div class="prog-icon">🏃</div>
+      <div class="prog-info">
+        <div class="prog-name">运动打卡 <span id="exPctLbl" style="color:var(--orange);font-weight:600">0%</span></div>
+        <div class="prog-bg"><div class="prog-fill" id="exProg" style="width:0%;background:linear-gradient(90deg,var(--orange),#f5c550)"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ MEALS PANEL ═══ -->
+<div class="panel" id="panel-meals">
+  <div class="sec">今日餐食</div>
+  <div id="mealsList"></div>
+  <button class="add-meal" onclick="openMealModal()">＋ 记录一餐</button>
+
+  <div class="sec">热量汇总</div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start">
+      <div>
+        <div class="kcal-big" id="totalKcal">0</div>
+        <div class="kcal-sub">今日摄入 kcal（含估算）</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:12px;color:var(--text-dim)">目标 1200～1300</div>
+        <div style="font-size:14px;font-weight:700;margin-top:5px" id="kcalStatus">—</div>
+      </div>
+    </div>
+    <div style="font-size:10px;color:var(--text-muted);margin-top:10px;border-top:1px solid var(--border);padding-top:8px">热量为系统根据食物关键词估算，±100 kcal 属正常误差</div>
+  </div>
+</div>
+
+<!-- ═══ CHECKIN PANEL ═══ -->
+<div class="panel" id="panel-checkin">
+  <div class="sec">今日数据</div>
+
+  <!-- 睡眠卡片 -->
+  <div class="checkin-card">
+    <div class="checkin-card-title">🌙 睡眠记录</div>
+    <div class="sleep-time-row">
+      <div class="sleep-time-col">
+        <div class="sleep-lbl2">入睡时间</div>
+        <input class="sleep-inp" type="text" id="sleepInput" placeholder="如 23:30" onblur="saveSleepTime()">
+      </div>
+      <div class="sleep-time-col">
+        <div class="sleep-lbl2">起床时间</div>
+        <input class="sleep-inp" type="text" id="wakeInput" placeholder="如 07:00" onblur="saveWakeTime()">
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+      <div style="flex:1">
+        <div class="sleep-lbl2">睡眠质量</div>
+        <div style="display:flex;gap:4px;margin-top:4px" id="sleepQualBtns">
+          <button class="sq-btn" onclick="setSleepQual(1)">😴 差</button>
+          <button class="sq-btn" onclick="setSleepQual(2)">😐 一般</button>
+          <button class="sq-btn" onclick="setSleepQual(3)">😊 好</button>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <div style="flex:1">
+        <div class="sleep-lbl2">补觉 / 小憩</div>
+        <div style="display:flex;gap:6px;margin-top:4px;align-items:center">
+          <input class="sleep-inp" type="text" id="napInput" placeholder="如 14:00–15:30" onblur="saveNap()"
+            style="flex:1;font-size:12px">
+          <span style="font-size:11px;color:var(--text-muted)">时段</span>
+        </div>
+      </div>
+    </div>
+    <div class="hm-wrap">
+      <div class="hm-lbl" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        本月入睡记录
+        <span style="display:flex;align-items:center;gap:3px"><span style="width:10px;height:10px;border-radius:2px;background:var(--green-lt);border:1px solid var(--green-mid);display:inline-block"></span>≤0:30</span>
+        <span style="display:flex;align-items:center;gap:3px"><span style="width:10px;height:10px;border-radius:2px;background:var(--green-mid);border:1px solid var(--green);display:inline-block"></span>0:30~2:00</span>
+        <span style="display:flex;align-items:center;gap:3px"><span style="width:10px;height:10px;border-radius:2px;background:var(--green-dk);border:1px solid var(--green-dk);display:inline-block"></span>2:00后</span>
+      </div>
+      <div id="sleepHeatmap"></div>
+    </div>
+  </div>
+
+  <!-- 运动卡片 -->
+  <div class="checkin-card">
+    <div class="checkin-card-title">💪 运动打卡</div>
+    <div id="exerciseList"></div>
+    <div class="custom-row">
+      <input class="custom-inp" id="exInput" placeholder="添加项目（如：跟练刘畊宏）">
+      <button class="custom-add" onclick="addCustomEx()">添加</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"><path d="M13 4v7l4 4M13 4a9 9 0 110 18A9 9 0 0113 4z"/><circle cx="8" cy="7" r="2"/></svg>
+      <span style="font-size:12px;color:var(--text-dim)">今日步数</span>
+      <input type="number" id="stepsInp" placeholder="如 8000" min="0"
+        onblur="saveSteps()"
+        style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+               padding:5px 8px;font-size:13px;color:var(--text);outline:none;font-family:var(--font)">
+      <span style="font-size:12px;color:var(--text-dim)">步</span>
+    </div>
+    <div class="hm-wrap">
+      <div class="hm-lbl">本月打卡记录</div>
+      <div id="exHeatmap"></div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ═══ FOOD PANEL (Fridge + Shop) ═══ -->
+<div class="panel" id="panel-fridge">
+  <div class="seg">
+    <button class="seg-btn active" id="segFridge" onclick="switchSeg('fridge')">🧊 我的食材</button>
+    <button class="seg-btn" id="segShop" onclick="switchSeg('shop')">🧺 食物推荐</button>
+  </div>
+
+  <!-- Fridge view -->
+  <div id="fridgeView">
+    <div class="cat-tabs" id="catTabs"></div>
+    <div class="fridge-row">
+      <input class="fridge-inp" id="fridgeInput" placeholder="食材名称，回车添加" onkeydown="if(event.key==='Enter')addFridgeItem()">
+      <button class="fridge-add" onclick="addFridgeItem()">添加</button>
+    </div>
+    <div class="ftags" id="fridgeTags"></div>
+
+    <!-- 轻量记账 -->
+    <div class="sec" style="margin-top:16px">饮食开销</div>
+    <div class="card" style="padding:14px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" id="spendCats">
+        <button class="spend-cat active" onclick="selectSpendCat(this,'外卖')">外卖</button>
+        <button class="spend-cat" onclick="selectSpendCat(this,'买菜食材')">买菜食材</button>
+        <button class="spend-cat" onclick="selectSpendCat(this,'饮料')">饮料</button>
+        <button class="spend-cat" onclick="selectSpendCat(this,'聚餐')">聚餐</button>
+        <button class="spend-cat" onclick="selectSpendCat(this,'保健品补剂')">保健品补剂</button>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:8px">
+        <input type="number" id="spendAmt" placeholder="金额" min="0" step="0.1"
+          style="width:80px;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+                 padding:7px 10px;font-size:13px;color:var(--text);outline:none;font-family:var(--font)">
+        <input type="text" id="spendNote" placeholder="备注（可选，如三文鱼150g）"
+          style="flex:1;background:var(--bg);border:1px solid var(--border);border-radius:8px;
+                 padding:7px 10px;font-size:13px;color:var(--text);outline:none;font-family:var(--font)">
+        <button onclick="addSpend()"
+          style="background:var(--green);color:#fff;border:none;border-radius:8px;
+                 padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer">记</button>
+      </div>
+      <div id="spendList"></div>
+      <div id="spendSummary" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)"></div>
+    </div>
+
+    <div class="sec" style="margin-top:16px">历史月度统计</div>
+    <div class="card" style="padding:14px">
+      <div id="monthlyChart"><div style="font-size:12px;color:var(--text-muted);padding:4px 0">暂无历史数据</div></div>
+    </div>
+  </div>
+
+  <!-- Shop view -->
+  <div id="shopView" style="display:none">
+    <div class="shop-cat">
+      <div class="shop-hdr" style="background:linear-gradient(135deg,#3d9963,#2d7a50)">
+        <span>🫛 控痘 & 抗炎核心</span><span class="shop-sub">每周必备</span>
+      </div>
+      <div class="shop-items" id="shopCore"></div>
+    </div>
+    <div class="shop-cat">
+      <div class="shop-hdr" style="background:linear-gradient(135deg,#2d6cb0,#1e55a0)">
+        <span>✨ 淡痘印 & 提亮</span><span class="shop-sub">色素沉着专项</span>
+      </div>
+      <div class="shop-items" id="shopBright"></div>
+    </div>
+    <div class="shop-cat">
+      <div class="shop-hdr" style="background:linear-gradient(135deg,#9a4a20,#7a3a18)">
+        <span>🌙 黑眼圈 & 循环</span><span class="shop-sub">作息辅助</span>
+      </div>
+      <div class="shop-items" id="shopEye"></div>
+    </div>
+    <div class="sec" style="margin-top:16px">我的清单</div>
+    <div class="cart-wrap" id="shopCart"></div>
+    <button class="action-btn" onclick="copyShopList()">📋 复制购物清单</button>
+  </div>
+</div>
+
+<!-- ═══ REPORT PANEL ═══ -->
+<div class="panel" id="panel-report">
+  <div class="sec">今日综合评分</div>
+  <div class="card">
+    <div class="score-wrap" style="gap:24px">
+      <div class="score-ring">
+        <svg width="110" height="110" viewBox="0 0 110 110">
+          <circle cx="55" cy="55" r="44" fill="none" stroke="#e8e9e3" stroke-width="8"/>
+          <circle cx="55" cy="55" r="44" fill="none" stroke="var(--green)" stroke-width="8"
+            stroke-linecap="round" stroke-dasharray="276.5" id="scoreCircle" stroke-dashoffset="276.5"/>
+        </svg>
+        <div class="score-center">
+          <div class="score-num" id="scoreNum">0</div>
+          <div class="score-lbl">执行分</div>
+        </div>
+      </div>
+      <div class="score-ring">
+        <svg width="110" height="110" viewBox="0 0 110 110">
+          <circle cx="55" cy="55" r="44" fill="none" stroke="#e8e9e3" stroke-width="8"/>
+          <circle cx="55" cy="55" r="44" fill="none" stroke="var(--green-mid)" stroke-width="8"
+            stroke-linecap="round" stroke-dasharray="276.5" id="healthCircle" stroke-dashoffset="276.5"/>
+        </svg>
+        <div class="score-center">
+          <div class="score-num" id="healthNum" style="color:var(--green)">0</div>
+          <div class="score-lbl">健康分</div>
+        </div>
+      </div>
+    </div>
+    <div class="rpt-row"><span class="rkey"><svg viewBox="0 0 24 24"><path d="M12 2C6 2 3 8 3 13a9 9 0 0018 0c0-5-3-11-9-11z"/><path d="M12 2v6M9 6l3-4 3 4"/></svg>饮水</span><span class="rval" id="rWater">—</span></div>
+    <div class="rpt-row"><span class="rkey"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>热量</span><span class="rval" id="rKcal">—</span></div>
+    <div class="rpt-row"><span class="rkey"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 009 5.197M12 3a6 6 0 00-9 5.197M12 3v4"/><circle cx="12" cy="14" r="7"/><path d="M12 11v3l2 1"/></svg>入睡 / 起床</span><span class="rval" id="rSleep">—</span></div>
+    <div class="rpt-row"><span class="rkey"><svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>运动</span><span class="rval" id="rEx">—</span></div>
+    <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px">
+      <div style="font-size:11px;color:var(--text-dim);margin-bottom:6px">今日体感</div>
+      <textarea id="bodyFeelInp" rows="2" placeholder="口腔溃疡、某处不适、皮肤状态…（可空）"
+        onblur="saveBodyFeel()"
+        style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:10px;
+               padding:8px 10px;font-size:13px;font-family:var(--font);color:var(--text);
+               resize:none;outline:none;line-height:1.5"></textarea>
+    </div>
+  </div>
+  <button class="action-btn primary" onclick="copyReport()">📋 复制日报发给 Claude 分析</button>
+  <button class="action-btn" onclick="toggleYesterday()" id="yesterdayBtn">📅 查看昨日数据</button>
+  <div id="yesterdayPanel" style="display:none"></div>
+  <button class="action-btn" onclick="resetDay()">🔄 重置今日数据</button>
+
+  <div class="sec" style="margin-top:20px">📅 每周体征记录</div>
+  <div class="card">
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:12px">记录每周变化，配合「复制周报」发给 Claude 获取动态建议</div>
+    <div class="we-row">
+      <div class="we-field"><div class="we-lbl">体重 (kg)</div><input class="we-inp" id="wWeight" type="number" step="0.1" placeholder="如 52.3"></div>
+      <div class="we-field"><div class="we-lbl">记录日期</div><input class="we-inp" id="wDate" type="date"></div>
+    </div>
+    <div style="margin-bottom:8px"><div class="we-lbl">面部/皮肤变化</div>
+      <textarea class="we-inp we-area" id="wSkin" placeholder="如：右脸颊新痘减少，痘印在淡化…"></textarea></div>
+    <div><div class="we-lbl">身体变化/不适</div>
+      <textarea class="we-inp we-area" id="wBody" placeholder="如：腰痛减轻，睡眠质量好了…"></textarea></div>
+    <button class="we-save" onclick="saveWeekly()">保存本周记录</button>
+  </div>
+  <div id="weeklyHistory"></div>
+  <button class="action-btn" id="copyWeeklyBtn" onclick="copyWeeklyReport()" style="display:none">📋 复制周报发给 Claude</button>
+</div>
+
+<!-- ═══ MEAL MODAL ═══ -->
+<!-- ═══ DRINK MODAL ═══ -->
+<div class="modal-ov" id="drinkModal" onclick="if(event.target===this)closeDrinkModal()">
+  <div class="modal">
+    <div class="mhandle"></div>
+    <div class="mtitle">记录饮料</div>
+    <div class="drink-modal-grid" id="drinkTypeGrid"></div>
+    <div class="dm-inp-row">
+      <input class="dm-inp" type="number" id="drinkMl" placeholder="300" oninput="updateDrinkHint()">
+      <span style="font-size:13px;color:var(--text-dim)">ml</span>
+      <span style="margin-left:auto;font-size:11px;color:var(--text-muted)">实际饮用量</span>
+    </div>
+    <div class="dm-hint" id="drinkHint">请先选择饮料类型</div>
+    <button class="msave" onclick="confirmDrink()">确认记录</button>
+    <button class="mcancel" onclick="closeDrinkModal()">取消</button>
+  </div>
+</div>
+
+<div class="modal-ov" id="mealModal" onclick="if(event.target===this)closeMealModal()">
+  <div class="modal">
+    <div class="mhandle"></div>
+    <div class="mtitle" id="mealModalTitle">记录餐食</div>
+    <div class="mrow">
+      <select class="msel" id="mealType" onchange="updateAutoScore()">
+        <option value="早餐">🌅 早餐</option>
+        <option value="午餐">☀️ 午餐</option>
+        <option value="加餐">🍎 加餐</option>
+        <option value="水果">🍓 水果</option>
+        <option value="晚餐">🌙 晚餐</option>
+        <option value="宵夜">🌃 宵夜</option>
+      </select>
+      <input class="minp minp-time" id="mealTime" type="text" placeholder="如 12:30">
+    </div>
+    <textarea class="minp" id="mealContent" rows="3" placeholder="吃了什么？尽量详细，系统将自动估算热量…" oninput="updateAutoScore()"></textarea>
+    <div class="ascore-row">
+      <div class="ascore-box">
+        <div class="ascore-lbl">估算热量</div>
+        <div class="ascore-val" id="autoKcal" style="color:var(--orange)">—</div>
+        <div class="ascore-hint">根据食物关键词</div>
+      </div>
+      <div class="ascore-box">
+        <div class="ascore-lbl">抗炎指数</div>
+        <div class="ascore-val" id="autoAnti" style="color:var(--green)">—</div>
+        <div class="ascore-hint">1(促炎)～5(抗炎)</div>
+      </div>
+    </div>
+    <button class="msave" onclick="saveMeal()">✓ 保存</button>
+    <button class="mskip" onclick="skipMeal()">这餐没吃 / 跳过</button>
+    <button class="mcancel" onclick="closeMealModal()">取消</button>
+  </div>
+</div>
+
+<!-- ═══ BOTTOM NAV ═══ -->
+<div class="bnav">
+  <div class="ni active" id="nav-water" onclick="switchTab('water')">
+    <div class="ni-icon">
+      <svg class="fill-icon" viewBox="0 0 24 24" fill="var(--text-muted)" stroke="none">
+        <path d="M12 3C10 6.5 5 13 5 16.5a7 7 0 0014 0C19 13 14 6.5 12 3z"/>
+      </svg>
+    </div><div class="ni-lbl">喝水</div>
+  </div>
+  <div class="ni" id="nav-meals" onclick="switchTab('meals')">
+    <div class="ni-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 3v4a2 2 0 004 0V3"/><line x1="10" y1="7" x2="10" y2="21"/>
+        <path d="M16 3v6c0 2 2 3 2 5v7"/>
+      </svg>
+    </div><div class="ni-lbl">饮食</div>
+  </div>
+  <div class="ni" id="nav-checkin" onclick="switchTab('checkin')">
+    <div class="ni-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-5.5"/>
+      </svg>
+    </div><div class="ni-lbl">打卡</div>
+  </div>
+  <div class="ni" id="nav-fridge" onclick="switchTab('fridge')">
+    <div class="ni-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 2L3 7v13a2 2 0 002 2h14a2 2 0 002-2V7L18 2Z"/>
+        <line x1="3" y1="7" x2="21" y2="7"/><path d="M16 11a4 4 0 01-8 0"/>
+      </svg>
+    </div><div class="ni-lbl">食材</div>
+  </div>
+  <div class="ni" id="nav-report" onclick="switchTab('report')">
+    <div class="ni-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="14" width="4" height="7" rx="1"/>
+        <rect x="10" y="9" width="4" height="12" rx="1"/>
+        <rect x="16" y="5" width="4" height="16" rx="1"/>
+      </svg>
+    </div><div class="ni-lbl">报告</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ════════════════════════════════════════
+//  CONSTANTS
+// ════════════════════════════════════════
+const GOAL_WATER_HOME = 1500;
+const GOAL_WATER_OUT  = 700;
+let GOAL_WATER = 1500; // 动态，随场景切换
+const GOAL_KCAL_MIN = 1200;
+const GOAL_KCAL_MAX = 1300;
+
+const FRIDGE_CATS = ['全部','蔬菜','肉/海鲜','水果','主食/粮','乳制品','调料','半成品','其他'];
+
+const DEFAULT_EXERCISES = [
+  {id:'cardio',    name:'今日有氧',     desc:'30 分钟', custom:false, deletable:true},
+  {id:'stretch',   name:'拉伸放松',     desc:'10 分钟', custom:false, deletable:true},
+  {id:'posture',   name:'体态纠正练习', desc:'15 分钟', custom:false, deletable:true},
+  {id:'walk',      name:'散步',         desc:'',        custom:false, deletable:true},
+  {id:'badminton', name:'羽毛球',       desc:'',        custom:false, deletable:true},
+];
+const DEFAULT_SKIN_HABITS = [
+  {id:'no_squeeze', name:'没有挤痘痘',      desc:'用棉签代替手指', custom:false, deletable:true},
+  {id:'no_peel',    name:'没有撕倒刺/手皮', desc:'减少感染和色素沉着', custom:false, deletable:true},
+  {id:'wash_face',  name:'正常洁面流程',    desc:'温水 + 轻按吸水', custom:false, deletable:true},
+  {id:'sunscreen',  name:'涂了防晒',        desc:'防止痘印加深', custom:false, deletable:true},
+];
+
+const SHOP_DATA = {
+  core:[
+    {name:'牡蛎（生蚝）',reason:'含锌最高，抑制后颈/肩膀硬痘和痤疮杆菌',freq:'每周1~2次'},
+    {name:'南瓜子（无盐）',reason:'补锌+镁，每天一把替代零食',freq:'每天30g'},
+    {name:'三文鱼/沙丁鱼',reason:'Omega-3抗炎，减少脸颊红痘频率',freq:'每周2~3次'},
+    {name:'西兰花',reason:'十字花科抗炎密度最高，控全身炎症因子',freq:'每周3次+'},
+    {name:'无糖全脂酸奶',reason:'益生菌改善肠道，间接减少炎症性痘痘',freq:'每天1杯'},
+    {name:'泡菜（自然发酵）',reason:'活性益生菌，配酸奶效果更好',freq:'每天少量'},
+  ],
+  bright:[
+    {name:'猕猴桃',reason:'维C含量是橘子3倍，加速痘印代谢+提亮',freq:'每天1~2个'},
+    {name:'蓝莓',reason:'花青素抗氧化，改善暗沉',freq:'每天一把'},
+    {name:'胡萝卜',reason:'维A原促进角质代谢，疏通堵塞毛囊',freq:'每周3次'},
+    {name:'番茄（熟吃）',reason:'番茄红素抗氧化，熟吃吸收率更高',freq:'每周3次'},
+    {name:'蛋黄',reason:'维A直接来源，调节角质代谢',freq:'每天1个鸡蛋'},
+  ],
+  eye:[
+    {name:'菠菜',reason:'铁+叶酸改善眼周微循环，对血管型黑眼圈有帮助',freq:'每周3次'},
+    {name:'瘦牛肉',reason:'血红素铁吸收率高，改善贫血导致的暗沉',freq:'每周1~2次'},
+    {name:'核桃',reason:'Omega-3+维E，改善末梢血液循环',freq:'每天4~5颗'},
+    {name:'绿茶（无糖）',reason:'儿茶素抗氧化，辅助改善眼周色素',freq:'每天1~2杯'},
+  ],
+};
+
+
+// ════════════════════════════════════════
+//  STATE
+// ════════════════════════════════════════
+let state = {
+  water:0, waterHistory:[], drinks:[],
+  meals:[], sleep:null, wakeup:null,
+  skinState:[], exercises:{}, customExercises:[],
+  skinHabits:{}, customSkinHabits:[],
+  deletedEx:[], renamedEx:{}, deletedSkinHab:[], renamedSkinHab:{},
+  fridge:[], cart:[], streak:1,
+  date: todayStr(), weeklyLogs:[],
+  exerciseHistory:{}, sleepHistory:{},
+  bodyFeel:'', steps:null, sleepQual:0, nap:'',
+  spending:[], dailyHistory:{},
+  scene:'home',
+};
+
+function todayStr(){ return new Date().toISOString().slice(0,10); }
+
+function loadState(){
+  try {
+    const saved = localStorage.getItem('healthTracker');
+    if(!saved) return;
+    const p = JSON.parse(saved);
+    // Migrate old fridge (array of strings → array of objects)
+    if(p.fridge && p.fridge.length && typeof p.fridge[0]==='string')
+      p.fridge = p.fridge.map(f=>({name:f, category:'其他'}));
+    if(p.date === todayStr()){
+      state = {...state, ...p};
+      if(!state.exerciseHistory) state.exerciseHistory={};
+      if(!state.sleepHistory) state.sleepHistory={};
+      if(!state.spending) state.spending=[];
+      if(!state.dailyHistory) state.dailyHistory={};
+    } else {
+      // New day — archive yesterday before clearing
+      const eh = p.exerciseHistory||{};
+      if(Object.values(p.exercises||{}).some(v=>v)) eh[p.date]=true;
+      const sh = p.sleepHistory||{};
+      if(p.sleep) sh[p.date]=p.sleep;
+
+      // 昨日完整快照存入 dailyHistory（保留7天）
+      const dh = p.dailyHistory||{};
+      if(p.date) dh[p.date]={
+        meals:p.meals||[], water:p.water||0,
+        sleep:p.sleep||null, wakeup:p.wakeup||null,
+        bodyFeel:p.bodyFeel||'', steps:p.steps||null,
+        sleepQual:p.sleepQual||0, nap:p.nap||'',
+      };
+      const histKeys=Object.keys(dh).sort();
+      if(histKeys.length>7) histKeys.slice(0,histKeys.length-7).forEach(k=>delete dh[k]);
+
+      state.streak = (p.streak||0)+1;
+      state.date = todayStr();
+      state.water=0; state.waterHistory=[]; state.drinks=[];
+      state.meals=[]; state.sleep=null; state.wakeup=null;
+      state.skinState=[]; state.exercises={}; state.skinHabits={};
+      state.bodyFeel=''; state.steps=null; state.sleepQual=0; state.nap='';
+      // Persist across days
+      state.customExercises  = p.customExercises||[];
+      state.customSkinHabits = p.customSkinHabits||[];
+      state.deletedEx        = p.deletedEx||[];
+      state.renamedEx        = p.renamedEx||{};
+      state.deletedSkinHab   = p.deletedSkinHab||[];
+      state.renamedSkinHab   = p.renamedSkinHab||{};
+      state.fridge     = p.fridge||[];
+      state.cart       = p.cart||[];
+      state.weeklyLogs = p.weeklyLogs||[];
+      state.spending   = p.spending||[];
+      state.scene      = p.scene||'home';
+      state.exerciseHistory = eh;
+      state.sleepHistory    = sh;
+      state.dailyHistory    = dh;
+    }
+  } catch(e){ console.warn('State load error',e); }
+}
+function saveState(){ localStorage.setItem('healthTracker', JSON.stringify(state)); }
+
+function allExercises(){
+  const deleted=state.deletedEx||[];
+  const renamed=state.renamedEx||{};
+  const defaults=DEFAULT_EXERCISES
+    .filter(e=>!deleted.includes(e.id))
+    .map(e=>renamed[e.id]?{...e,name:renamed[e.id]}:e);
+  return [...defaults,...state.customExercises];
+}
+function allSkinHabits(){
+  const deleted=state.deletedSkinHab||[];
+  const renamed=state.renamedSkinHab||{};
+  const defaults=DEFAULT_SKIN_HABITS
+    .filter(h=>!deleted.includes(h.id))
+    .map(h=>renamed[h.id]?{...h,name:renamed[h.id]}:h);
+  return [...defaults,...state.customSkinHabits];
+}
+
+// ════════════════════════════════════════
+//  INIT
+// ════════════════════════════════════════
+function init(){
+  loadState();
+  GOAL_WATER = state.scene==='out' ? GOAL_WATER_OUT : GOAL_WATER_HOME;
+  updateSceneUI();
+  document.getElementById('wDate').value = todayStr();
+  document.getElementById('streakNum').textContent = state.streak;
+  // streak ring: 138.2 = full circumference
+  const arc=document.getElementById('streakArc');
+  if(arc){ const pct=Math.min(state.streak/30,1); arc.style.strokeDashoffset=138.2*(1-pct); }
+  setHeaderDate();
+  // Restore sleep/wake inputs
+  if(state.sleep)  document.getElementById('sleepInput').value = state.sleep;
+  if(state.wakeup) document.getElementById('wakeInput').value  = state.wakeup;
+  if(state.nap)    document.getElementById('napInput').value   = state.nap;
+  if(state.sleepQual) setSleepQual(state.sleepQual);
+  renderWater(); renderDrinks(); renderMeals();
+  renderCheckin(); renderFridge(); renderShop();
+  renderReport(); setAutoMealType();
+  renderHeatmap('exHeatmap','exercise');
+  renderHeatmap('sleepHeatmap','sleep');
+  if(state.steps) document.getElementById('stepsInp').value=state.steps;
+  if(state.bodyFeel) document.getElementById('bodyFeelInp').value=state.bodyFeel;
+  renderSpending();
+  renderMonthlyChart();
+}
+
+function setHeaderDate(){
+  const d=new Date(), days=['日','一','二','三','四','五','六'];
+  document.getElementById('hDate').textContent=`${d.getMonth()+1}月${d.getDate()}日 周${days[d.getDay()]}`;
+}
+
+function setNowTime(){
+  const d=new Date();
+  document.getElementById('mealTime').value=`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+
+function setAutoMealType(){
+  const h=new Date().getHours();
+  const t=document.getElementById('mealType');
+  if(h<10) t.value='早餐';
+  else if(h<14) t.value='午餐';
+  else if(h<18) t.value='加餐';
+  else if(h<22) t.value='晚餐';
+  else t.value='宵夜';
+}
+
+// ════════════════════════════════════════
+//  SCENE (居家 / 外出)
+// ════════════════════════════════════════
+function setScene(s){
+  state.scene=s;
+  GOAL_WATER = s==='out' ? GOAL_WATER_OUT : GOAL_WATER_HOME;
+  saveState();
+  updateSceneUI();
+  renderWater(); renderProgressBars(); renderReport();
+  showToast(s==='out'?'外出模式：目标 700ml':'居家模式：目标 1500ml');
+}
+function updateSceneUI(){
+  const isOut=state.scene==='out';
+  document.getElementById('sceneHome').classList.toggle('active',!isOut);
+  document.getElementById('sceneOut').classList.toggle('active',isOut);
+  const goalEl=document.getElementById('waterGoalTxt');
+  if(goalEl) goalEl.textContent='/ '+(isOut?'700':'1500')+'ml';
+}
+
+// ════════════════════════════════════════
+//  TAB SWITCHING
+// ════════════════════════════════════════
+function switchTab(name){
+  ['water','meals','checkin','fridge','report'].forEach(n=>{
+    document.getElementById('panel-'+n).classList.toggle('active',n===name);
+    document.getElementById('nav-'+n).classList.toggle('active',n===name);
+  });
+  if(name==='report') renderReport();
+  if(name==='checkin') renderCheckin();
+}
+
+function toggleExpand(bodyId){
+  const el=document.getElementById(bodyId);
+  if(el) el.classList.toggle('open');
+}
+
+function switchSeg(seg){
+  document.getElementById('fridgeView').style.display = seg==='fridge'?'block':'none';
+  document.getElementById('shopView').style.display   = seg==='shop'?'block':'none';
+  document.getElementById('segFridge').classList.toggle('active',seg==='fridge');
+  document.getElementById('segShop').classList.toggle('active',seg==='shop');
+}
+
+// ════════════════════════════════════════
+//  WATER
+// ════════════════════════════════════════
+function addWater(ml){
+  const entry={ml,type:'water',time:timeNow()};
+  state.waterHistory.push(entry);
+  state.water=Math.min(state.water+ml,3000);
+  saveState(); renderWater(); renderProgressBars();
+  showToast(`+${ml}ml 💧`);
+}
+
+function undoWater(){
+  if(!state.waterHistory.length) return;
+  const last=state.waterHistory.pop();
+  if(last.type==='water') state.water=Math.max(0,state.water-last.ml);
+  saveState(); renderWater(); renderProgressBars();
+  showToast('已撤销最后一条');
+}
+
+function removeWaterEntry(i){
+  const e=state.waterHistory[i];
+  if(e.type==='water') state.water=Math.max(0,state.water-e.ml);
+  state.waterHistory.splice(i,1);
+  saveState(); renderWater();
+}
+
+function toggleWaterLog(){
+  const el=document.getElementById('waterLog');
+  const visible=el.style.display!=='none';
+  el.style.display=visible?'none':'block';
+  document.querySelector('.wlog-toggle').textContent=visible?'展开 ▾':'收起 ▴';
+  if(!visible) renderWaterLog();
+}
+
+function renderWaterLog(){
+  const el=document.getElementById('waterLog');
+  const entries=state.waterHistory.filter(e=>e.type==='water');
+  if(!entries.length){el.innerHTML='<div style="font-size:12px;color:var(--text-muted);padding:8px 0">还没有记录</div>';return;}
+  el.innerHTML=state.waterHistory.map((e,i)=>e.type==='water'?`
+    <div class="wlog-item">
+      <span>${e.time||'—'} 喝水 +${e.ml}ml</span>
+      <button class="wlog-rm" onclick="removeWaterEntry(${i})">×</button>
+    </div>`:'').join('');
+}
+
+function renderWater(){
+  const pct=Math.min(state.water/GOAL_WATER*100,100);
+  document.getElementById('waterAmount').textContent=state.water;
+  document.getElementById('waterBar').style.width=pct+'%';
+  // Drink impact
+  const imp=(state.drinks||[]).reduce((s,d)=>s+d.impact,0);
+  const impEl=document.getElementById('waterImpact');
+  impEl.textContent=imp<0?`饮料影响 -${Math.abs(imp)}ml（已扣除）`:'';
+  // SVG Cups
+  const cups=document.getElementById('waterCups');
+  cups.innerHTML='';
+  const perCup=Math.round(GOAL_WATER/8);
+  for(let i=0;i<8;i++){
+    const filled=state.water>=(i+1)*perCup;
+    const partial=!filled&&state.water>i*perCup;
+    const pct=partial?Math.round((state.water-i*perCup)/perCup*100):0;
+    const fillColor=filled?'var(--green-mid)':'transparent';
+    const strokeColor=filled?'var(--green-mid)':partial?'var(--green-mid)':'var(--text-muted)';
+    const svg=`<svg class="cup-svg" width="22" height="29" viewBox="0 0 22 29" onclick="addWater(${perCup})">
+      <defs><clipPath id="cup${i}"><path d="M3.5 2L2 26Q2 27.5 3.5 27.5H18.5Q20 27.5 20 26L18.5 2Z"/></clipPath></defs>
+      <path d="M3.5 2L2 26Q2 27.5 3.5 27.5H18.5Q20 27.5 20 26L18.5 2Z" fill="none" stroke="${strokeColor}" stroke-width="1.6"/>
+      ${filled?`<path d="M3.5 2L2 26Q2 27.5 3.5 27.5H18.5Q20 27.5 20 26L18.5 2Z" fill="${fillColor}"/>`:''}
+      ${partial?`<rect x="0" y="${27.5-(27.5-2)*pct/100}" width="22" height="${(27.5-2)*pct/100+2}" fill="var(--green-mid)" clip-path="url(#cup${i})"/>`:''}
+    </svg>`;
+    cups.innerHTML+=svg;
+  }
+  renderProgressBars();
+  // Refresh log if open
+  if(document.getElementById('waterLog').style.display!=='none') renderWaterLog();
+}
+
+// ════════════════════════════════════════
+//  DRINK MODAL (#24)
+// ════════════════════════════════════════
+const DRINK_TYPES = [
+  {name:'白水',    coef:1.0},
+  {name:'无糖茶',  coef:0.9},
+  {name:'美式',    coef:0.7},
+  {name:'气泡水',  coef:1.0},
+];
+let _drinkSelType = null;
+
+function openDrinkModal(){
+  _drinkSelType = null;
+  document.getElementById('drinkMl').value='';
+  document.getElementById('drinkHint').textContent='请先选择饮料类型';
+  renderDrinkTypeGrid();
+  document.getElementById('drinkModal').classList.add('open');
+}
+function closeDrinkModal(){
+  document.getElementById('drinkModal').classList.remove('open');
+}
+function renderDrinkTypeGrid(){
+  const grid=document.getElementById('drinkTypeGrid');
+  grid.innerHTML=DRINK_TYPES.map((t,i)=>`
+    <div class="dm-chip${_drinkSelType===i?' sel':''}" onclick="selectDrinkType(${i})">
+      ${t.name}<br><span style="font-size:9px;opacity:.8">×${t.coef}</span>
+    </div>`).join('');
+}
+function selectDrinkType(i){
+  _drinkSelType=i;
+  renderDrinkTypeGrid();
+  updateDrinkHint();
+}
+function updateDrinkHint(){
+  const hint=document.getElementById('drinkHint');
+  if(_drinkSelType===null){hint.textContent='请先选择饮料类型';return;}
+  const ml=parseInt(document.getElementById('drinkMl').value)||0;
+  if(!ml){hint.textContent='请输入饮用量';return;}
+  const t=DRINK_TYPES[_drinkSelType];
+  const contrib=Math.round(ml*t.coef);
+  hint.textContent=`🌿 净水贡献：${ml} × ${t.coef} = ${contrib} ml`;
+}
+function confirmDrink(){
+  if(_drinkSelType===null) return showToast('请选择饮料类型');
+  const ml=parseInt(document.getElementById('drinkMl').value)||0;
+  if(!ml||ml<=0) return showToast('请输入饮用量');
+  const t=DRINK_TYPES[_drinkSelType];
+  const contrib=Math.round(ml*t.coef);
+  if(!state.drinks) state.drinks=[];
+  state.drinks.push({type:t.name,actual:ml,coef:t.coef,contrib,time:timeNow()});
+  state.water=Math.min(state.water+contrib,3000);
+  saveState(); renderWater(); renderDrinks();
+  showToast(`${t.name} ${ml}ml → +${contrib}ml`);
+  closeDrinkModal();
+}
+function removeDrink(i){
+  const d=state.drinks[i];
+  state.water=Math.max(0,state.water-(d.contrib||d.impact||0));
+  state.drinks.splice(i,1);
+  saveState(); renderWater(); renderDrinks();
+}
+function renderDrinks(){
+  const el=document.getElementById('drinkLog');
+  if(!state.drinks||!state.drinks.length){el.innerHTML='';return;}
+  el.innerHTML=state.drinks.map((d,i)=>{
+    const label=d.contrib!=null
+      ?`${d.time||''} ${d.type} ${d.actual}ml → +${d.contrib}ml`
+      :`${d.time||''} ${d.type} ${d.impact>=0?'+':''}${d.impact}ml`;
+    return `<div class="wlog-item"><span style="font-size:12px">${label}</span>
+      <button class="wlog-rm" onclick="removeDrink(${i})">×</button></div>`;
+  }).join('');
+}
+
+// ════════════════════════════════════════
+//  FOOD DB & CALORIE ESTIMATION (fix#3)
+// ════════════════════════════════════════
+// Each entry is matched independently — ALL matching entries are accumulated
+// Keywords are specific; no broad "蔬菜" catch-all to avoid low estimates
+const FOOD_DB=[
+  // ── 主食 ──
+  {kw:['一碗饭','米饭','白饭'],    kcal:220},
+  {kw:['半碗饭'],                  kcal:110},
+  {kw:['一碗面','汤面','拌面'],    kcal:350},
+  {kw:['炒面'],                    kcal:420},
+  {kw:['粥','稀饭'],               kcal:100},
+  {kw:['米线'],                    kcal:115},
+  {kw:['馒头'],                    kcal:180},
+  {kw:['菜包'],                    kcal:180}, // 大菜包单个约180~200kcal
+  {kw:['包子'],                    kcal:200},
+  {kw:['饺子'],                    kcal:280},
+  {kw:['面包','吐司'],             kcal:190},
+  {kw:['三明治'],                  kcal:280},
+  {kw:['燕麦'],                    kcal:160},
+  {kw:['青团'],                    kcal:150}, // 豆沙/咸蛋黄青团单个
+  {kw:['糯米糍','糯米饭','糯米'],  kcal:180}, // 糯米热量密度高
+  // ── 东南亚菜系 ──
+  {kw:['炒粉','炒河粉','炒米粉'],  kcal:520},
+  {kw:['泰式炒粉','金边炒粉','pad thai'], kcal:550},
+  {kw:['菠萝炒饭','泰式炒饭'],     kcal:500},
+  {kw:['冬阴功','冬阴功汤'],       kcal:150},
+  {kw:['椰浆','椰汁'],             kcal:120},
+  {kw:['咖喱'],                    kcal:200},
+  // ── 蛋白质（独立、高权重）──
+  // ── 禽类（补充）──
+  {kw:['烧鹅'],                    kcal:300}, // 约100g份量
+  {kw:['鸭肉','鸭腿','烤鸭'],      kcal:240},
+  {kw:['素鸭'],                    kcal:120}, // 植物蛋白
+  {kw:['卤鸡','白斩鸡'],           kcal:200},
+  // ── 牛猪肉细分 ──
+  {kw:['牛里脊','里脊牛'],         kcal:150},
+  {kw:['猪里脊','里脊肉'],         kcal:155},
+  {kw:['叉烧'],                    kcal:250},
+  {kw:['卤味','卤肉'],             kcal:200},
+  // ── 主食补充 ──
+  {kw:['藜麦','藜麦饭'],           kcal:220}, // 一碗熟藜麦
+  {kw:['汤圆','小汤圆'],           kcal:35},  // 单颗，约3~4颗份量
+  {kw:['冲蛋','蛋花汤'],           kcal:80},
+  {kw:['甜酒','米酒','甜米酒'],    kcal:100},
+  // ── 蔬菜补充 ──
+  {kw:['西葫芦'],                  kcal:20},
+  {kw:['枸杞'],                    kcal:10},
+  // ── 水果补充 ──
+  {kw:['橘子','砂糖橘','柑橘'],    kcal:50},
+  // ── 零食补充 ──
+  {kw:['辣条'],                    kcal:100},
+  {kw:['米饼'],                    kcal:80},
+  // ── 含热量饮料（移自饮水页）──
+  {kw:['拿铁'],                    kcal:150},
+  {kw:['豆奶','豆浆饮料'],         kcal:120},
+  {kw:['优酸乳'],                  kcal:200},
+  {kw:['柠檬茶'],                  kcal:150},
+  {kw:['运动饮料'],                kcal:150},
+  {kw:['果汁'],                    kcal:50},  // 按100ml估，约50kcal；一杯250ml约120kcal
+  {kw:['芭乐汁','番石榴汁'],       kcal:45},  // 100ml约45kcal
+  {kw:['鸡腿'],                    kcal:170},
+  {kw:['烤鸡','白切鸡'],          kcal:200},
+  {kw:['鸡肉'],                    kcal:180},
+  {kw:['炸鸡'],                    kcal:320},
+  {kw:['鸡翅'],                    kcal:200},
+  {kw:['五花肉'],                  kcal:395},
+  {kw:['猪肉','猪肉片'],          kcal:260},
+  {kw:['排骨','蒸排骨'],          kcal:310},
+  {kw:['糖醋排骨'],               kcal:400}, // 油糖高，单独条目
+  {kw:['红烧肉'],                  kcal:380},
+  // ── 卤味细分 ──
+  {kw:['卤蛋'],                    kcal:70},
+  {kw:['豆腐皮','卤豆腐皮'],       kcal:150},
+  {kw:['牛肚','卤牛肚'],           kcal:80},
+  {kw:['鸭脖','卤鸭脖'],           kcal:120},
+  {kw:['鸡爪','卤鸡爪'],           kcal:100},
+  {kw:['牛肉','牛排'],            kcal:200},
+  {kw:['羊肉'],                    kcal:240},
+  {kw:['肉丸','丸子'],            kcal:150},  // ~3颗份量
+  {kw:['三文鱼','鲑鱼'],          kcal:200},
+  {kw:['虾'],                      kcal:100},
+  {kw:['鱼'],                      kcal:140},
+  {kw:['鸡蛋','煮蛋','溏心蛋'],  kcal:75},   // 单个
+  {kw:['炒蛋','蛋花','荷包蛋'],  kcal:90},  // 通常2个
+  {kw:['豆腐'],                    kcal:50},
+  {kw:['豆浆'],                    kcal:80},
+  // ── 坚果（颗数由NUT_PER_PIECE处理；此处为"一把"等无颗数时兜底）──
+  {kw:['松子'],                    kcal:90},   // ~一把30颗
+  {kw:['核桃'],                    kcal:120},  // ~一把4颗
+  {kw:['杏仁','腰果'],            kcal:100},  // ~一把10颗
+  {kw:['花生'],                    kcal:100},  // ~一把20颗
+  {kw:['南瓜子'],                  kcal:80},   // ~一把15颗
+  {kw:['坚果'],                    kcal:100},  // 泛指
+  // ── 蔬菜（各自独立，低热量）──
+  {kw:['西兰花','花椰菜'],        kcal:50},
+  {kw:['菠菜'],                    kcal:25},
+  {kw:['番茄','西红柿'],          kcal:30},
+  {kw:['小番茄','圣女果'],        kcal:20},
+  {kw:['黄瓜'],                    kcal:20},
+  {kw:['胡萝卜'],                  kcal:45},
+  {kw:['土豆'],                    kcal:130},
+  {kw:['茄子'],                    kcal:35},
+  {kw:['白菜','小白菜'],          kcal:25},
+  {kw:['口蘑','蘑菇','香菇'],    kcal:35},
+  {kw:['南瓜'],                    kcal:80},
+  {kw:['生菜'],                    kcal:15},
+  {kw:['芹菜'],                    kcal:20},
+  {kw:['豆角'],                    kcal:35},
+  {kw:['洋葱'],                    kcal:40},
+  {kw:['青椒'],                    kcal:25},
+  {kw:['芦笋'],                    kcal:25},
+  {kw:['豌豆苗','豆苗'],           kcal:20},
+  {kw:['春笋','笋'],               kcal:30},
+  // ── 水果 ──
+  {kw:['苹果'],   kcal:70}, {kw:['香蕉'],  kcal:93},
+  {kw:['菠萝'],   kcal:80}, // 半个约80kcal
+  {kw:['蓝莓'],   kcal:45}, {kw:['草莓'],  kcal:32},
+  {kw:['橙子'],   kcal:55}, {kw:['猕猴桃'],kcal:61},
+  {kw:['葡萄'],   kcal:70}, {kw:['西瓜'],  kcal:30},
+  {kw:['芒果'],   kcal:65}, {kw:['荔枝'],  kcal:80},
+  {kw:['龙眼','桂圆'], kcal:70},
+  // ── 乳制品 ──
+  {kw:['牛奶'],   kcal:120},
+  {kw:['酸奶'],   kcal:72},
+  {kw:['奶酪'],   kcal:180},
+  // ── 调料（低热量）──
+  {kw:['泡菜'],   kcal:20},
+  {kw:['蚝油','生抽','酱油'], kcal:20},
+  // ── 高热量食品 ──
+  {kw:['薯条','炸薯'],  kcal:360},
+  {kw:['薯片'],         kcal:280},
+  {kw:['奶茶','珍珠奶茶'], kcal:450},
+  {kw:['可乐','汽水'],  kcal:150},
+  {kw:['蛋糕'],         kcal:380},
+  {kw:['饼干','曲奇'],  kcal:300},
+  {kw:['泡面'],         kcal:430},
+  {kw:['披萨'],         kcal:450},
+  {kw:['汉堡'],         kcal:500},
+];
+
+const ANTI_GOOD=['蔬菜','鱼','三文鱼','西兰花','菠菜','蓝莓','坚果','燕麦','酸奶','豆','姜','蒜','番茄','胡萝卜','猕猴桃','橄榄','虾','泡菜','核桃','松子','南瓜'];
+const ANTI_BAD =['炸','油炸','烧烤','奶茶','甜','糖','饼干','薯片','速食','泡面','可乐','汽水','腌制','零食','蛋糕','汉堡','披萨'];
+
+// 坚果颗数识别：每颗热量（kcal/颗）
+const NUT_PER_PIECE={
+  '核桃':30,'腰果':10,'杏仁':7,'松子':3,'南瓜子':5,'花生':5,
+};
+// 坚果每100g热量（克重识别用）
+const NUT_PER_100G={
+  '核桃':654,'腰果':553,'杏仁':578,'松子':673,'南瓜子':559,'花生':567,
+};
+// 小粒水果颗数识别（kcal/颗）
+const BERRY_PER_PIECE={
+  '蓝莓':0.75,'草莓':5,'葡萄':3.5,'圣女果':4,'小番茄':4,
+};
+// 小粒水果每100g热量
+const BERRY_PER_100G={
+  '蓝莓':57,'草莓':30,'葡萄':69,'圣女果':25,'小番茄':25,
+};
+let _berryMatched=false;
+const CN_NUM={'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10,'两':2};
+function parseCount(text){
+  let m=text.match(/(\d+)[~\-~到]?(\d+)?\s*颗/);
+  if(m){ const a=parseInt(m[1]),b=m[2]?parseInt(m[2]):a; return Math.round((a+b)/2); }
+  m=text.match(/([一二三四五六七八九十两])([一二三四五六七八九十两])?颗/);
+  if(m){ const a=CN_NUM[m[1]]||0,b=CN_NUM[m[2]]||0; return b?Math.round((a+b)/2):a; }
+  return null;
+}
+function parseGram(text){
+  // 匹配 "20g" "20 g" "20克" "约20g"
+  const m=text.match(/约?\s*(\d+\.?\d*)\s*(g|克)/i);
+  return m?parseFloat(m[1]):null;
+}
+
+function estimateKcal(content, mealType){
+  if(!content.trim()) return null;
+  let total=0, matched=false, preciseOnly=true;
+
+  // 坚果：克重优先，其次颗数，最后默认5颗
+  for(const [name, perPiece] of Object.entries(NUT_PER_PIECE)){
+    if(!content.includes(name)) continue;
+    const idx=content.indexOf(name);
+    const ctx=content.slice(Math.max(0,idx-8), idx+name.length+12);
+    const g=parseGram(ctx);
+    if(g){ total+=Math.round(g*(NUT_PER_100G[name]||600)/100); matched=true; }
+    else{
+      const cnt=parseCount(ctx);
+      total+=cnt?cnt*perPiece:perPiece*5; matched=true;
+    }
+  }
+
+  // 小粒水果：克重优先，其次颗数，最后默认15颗
+  for(const [name, perPiece] of Object.entries(BERRY_PER_PIECE)){
+    if(!content.includes(name)) continue;
+    const idx=content.indexOf(name);
+    const ctx=content.slice(Math.max(0,idx-8), idx+name.length+12);
+    const g=parseGram(ctx);
+    if(g){ total+=Math.round(g*(BERRY_PER_100G[name]||50)/100); matched=true; }
+    else{
+      const cnt=parseCount(ctx);
+      total+=cnt?Math.round(cnt*perPiece):Math.round(perPiece*15); matched=true;
+    }
+  }
+
+  for(const item of FOOD_DB){
+    if(item.kw.some(k=>(NUT_PER_PIECE[k]||BERRY_PER_PIECE[k])&&content.includes(k))) continue;
+    for(const kw of item.kw){
+      if(content.includes(kw)){
+        total+=item.kcal; matched=true; preciseOnly=false; break;
+      }
+    }
+  }
+
+  const base={早餐:320,午餐:500,晚餐:450,加餐:150,宵夜:280};
+  if(!matched) return base[mealType]||380;
+  if(total<100 && !preciseOnly && mealType!=='加餐') total+=(base[mealType]||300)/2;
+  return Math.round(total/5)*5;
+}
+
+function estimateAnti(content){
+  if(!content.trim()) return null;
+  let score=3;
+  ANTI_GOOD.forEach(kw=>{if(content.includes(kw)) score+=0.4;});
+  ANTI_BAD.forEach(kw=>{if(content.includes(kw))  score-=0.7;});
+  return Math.max(1,Math.min(5,Math.round(score)));
+}
+
+function updateAutoScore(){
+  const content=document.getElementById('mealContent').value;
+  const type=document.getElementById('mealType').value;
+  const kcal=estimateKcal(content,type);
+  const anti=estimateAnti(content);
+  const kEl=document.getElementById('autoKcal');
+  const aEl=document.getElementById('autoAnti');
+  kEl.textContent = content.trim()&&kcal ? `~${kcal} kcal` : '—';
+  if(content.trim()&&anti){
+    aEl.textContent=`${'⭐'.repeat(anti)} ${anti}/5`;
+    aEl.style.color=anti>=4?'var(--green-dk)':anti>=3?'var(--orange)':'var(--red)';
+  } else { aEl.textContent='—'; }
+}
+
+// ════════════════════════════════════════
+//  MEALS (fix#1 time, fix#2 edit)
+// ════════════════════════════════════════
+let editingMealIdx = null;
+
+function renderMeals(){
+  const list=document.getElementById('mealsList');
+  if(!state.meals.length){
+    list.innerHTML='<div style="text-align:center;color:var(--text-muted);font-size:13px;padding:20px 0">还没有记录，点击下方按钮添加</div>';
+  } else {
+    const indexed=state.meals.map((m,i)=>({m,i}));
+    indexed.sort((a,b)=>{
+      if(!a.m.time&&!b.m.time) return 0;
+      if(!a.m.time) return 1;
+      if(!b.m.time) return -1;
+      return a.m.time.localeCompare(b.m.time);
+    });
+    list.innerHTML=indexed.map(({m,i})=>{
+      if(m.skipped) return `
+        <div class="meal-card skipped">
+          <div class="meal-hdr">
+            <div class="meal-meta"><div class="mdot skip"></div>${m.type}</div>
+            <span class="mbadge mb-skip">未吃/跳过</span>
+          </div>
+          <div class="meal-actions">
+            <button class="meal-edit-btn" onclick="openMealModal(${i})">编辑</button>
+            <button class="meal-del-btn" onclick="deleteMeal(${i})">删除</button>
+          </div>
+        </div>`;
+      return `
+        <div class="meal-card">
+          <div class="meal-hdr">
+            <div class="meal-meta"><div class="mdot"></div>${m.type}${m.time?' · '+m.time:''}</div>
+            <div class="meal-badges">
+              ${m.kcal?`<span class="mbadge mb-kcal">~${m.kcal}kcal</span>`:''}
+              ${m.anti?`<span class="mbadge mb-anti">${'⭐'.repeat(m.anti)}</span>`:''}
+            </div>
+          </div>
+          <div class="meal-body">${m.content||''}</div>
+          <div class="meal-actions">
+            <button class="meal-edit-btn" onclick="openMealModal(${i})" title="编辑">编辑</button>
+            <button class="meal-del-btn" onclick="deleteMeal(${i})">删除</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+  const total=state.meals.filter(m=>!m.skipped).reduce((s,m)=>s+(parseInt(m.kcal)||0),0);
+  document.getElementById('totalKcal').textContent=total||'0';
+  const st=document.getElementById('kcalStatus');
+  if(!total){st.textContent='—';st.style.color='var(--text-dim)';}
+  else if(total<GOAL_KCAL_MIN){st.textContent='偏低，注意营养';st.style.color='var(--orange)';}
+  else if(total<=GOAL_KCAL_MAX){st.textContent='✓ 在目标范围内';st.style.color='var(--green-dk)';}
+  else{st.textContent='略超目标';st.style.color='var(--orange)';}
+  renderProgressBars();
+}
+
+let _delMealIdx=null, _delTimer=null;
+function deleteMeal(i){
+  if(_delMealIdx===i){
+    clearTimeout(_delTimer); _delMealIdx=null;
+    state.meals.splice(i,1); saveState(); renderMeals();
+    showToast('已删除');
+  } else {
+    _delMealIdx=i;
+    showToast('再点一次确认删除');
+    _delTimer=setTimeout(()=>{_delMealIdx=null;},2500);
+  }
+}
+
+// fix#1 & fix#2: time input works, edit pre-fills
+function openMealModal(editIdx=null){
+  editingMealIdx = editIdx;
+  document.getElementById('mealModalTitle').textContent = editIdx!==null?'编辑餐食':'记录餐食';
+  if(editIdx!==null){
+    const m=state.meals[editIdx];
+    document.getElementById('mealType').value = m.type||'早餐';
+    document.getElementById('mealTime').value = m.time||'';
+    document.getElementById('mealContent').value = m.content||'';
+  } else {
+    setAutoMealType();
+    document.getElementById('mealTime').value = timeNow();
+    document.getElementById('mealContent').value='';
+  }
+  updateAutoScore();
+  document.getElementById('mealModal').classList.add('open');
+}
+function closeMealModal(){ document.getElementById('mealModal').classList.remove('open'); editingMealIdx=null; }
+
+function saveMeal(){
+  const content=document.getElementById('mealContent').value.trim();
+  if(!content) return showToast('请填写餐食内容');
+  const type=document.getElementById('mealType').value;
+  const entry={type,time:document.getElementById('mealTime').value,content,skipped:false,
+    kcal:estimateKcal(content,type), anti:estimateAnti(content)};
+  if(editingMealIdx!==null){ state.meals[editingMealIdx]=entry; showToast('已更新 ✓'); }
+  else{ state.meals.push(entry); showToast('餐食已记录 ✓'); }
+  editingMealIdx=null;
+  saveState(); renderMeals(); closeMealModal();
+}
+
+function skipMeal(){
+  const type=document.getElementById('mealType').value;
+  if(editingMealIdx!==null){ state.meals[editingMealIdx]={type,skipped:true}; }
+  else{ state.meals.push({type,skipped:true}); }
+  editingMealIdx=null;
+  saveState(); renderMeals(); closeMealModal();
+  showToast(`${type}已标记未吃`);
+}
+
+// ════════════════════════════════════════
+//  CHECKIN (fix#4 equal grid + sleep time input)
+// ════════════════════════════════════════
+function saveBodyFeel(){
+  state.bodyFeel=document.getElementById('bodyFeelInp').value.trim();
+  saveState();
+}
+function saveSteps(){
+  const v=document.getElementById('stepsInp').value;
+  state.steps=v?parseInt(v):null;
+  saveState();
+}
+function renderCheckin(){
+  renderExercises();
+  renderHeatmap('exHeatmap','exercise');
+  renderHeatmap('sleepHeatmap','sleep');
+}
+
+// fix#4: sleep → direct time input
+function setSleepQual(v){
+  state.sleepQual=v;
+  document.querySelectorAll('.sq-btn').forEach((b,i)=>b.classList.toggle('active',i+1===v));
+  saveState();
+}
+function saveNap(){
+  state.nap=document.getElementById('napInput').value.trim();
+  saveState();
+}
+function saveSleepTime(){
+  state.sleep=document.getElementById('sleepInput').value;
+  // 即时归档：写入sleepHistory（今日），热力图实时更新
+  if(state.sleep){ if(!state.sleepHistory) state.sleepHistory={}; state.sleepHistory[state.date]=state.sleep; }
+  saveState(); renderHeatmap('sleepHeatmap','sleep'); renderReport();
+}
+function saveWakeTime(){
+  state.wakeup=document.getElementById('wakeInput').value;
+  saveState(); renderReport();
+}
+
+function renderExercises(){
+  const exs=allExercises();
+  document.getElementById('exerciseList').innerHTML=exs.map(ex=>`
+    <div class="ex-item ${state.exercises[ex.id]?'done':''}" onclick="toggleEx('${ex.id}')">
+      <div class="ex-check">${state.exercises[ex.id]?'\u2713':''}</div>
+      <div style="flex:1">
+        <div class="ex-name">${ex.name}</div>
+        ${ex.desc?`<div class="ex-desc">${ex.desc}</div>`:''}
+      </div>
+      <button class="ex-rename" onclick="event.stopPropagation();startRenameEx('${ex.id}')">改名</button>
+      ${(ex.custom||ex.deletable)?`<button class="ex-rm" onclick="event.stopPropagation();removeEx('${ex.id}')">×</button>`:''}
+    </div>`).join('');
+  updateExProgress();
+}
+function toggleEx(id){
+  state.exercises[id]=!state.exercises[id];
+  // 即时归档：只要有任意运动打卡，当天即标为true
+  if(!state.exerciseHistory) state.exerciseHistory={};
+  state.exerciseHistory[state.date]=allExercises().some(e=>state.exercises[e.id]);
+  saveState(); renderExercises(); renderHeatmap('exHeatmap','exercise'); renderReport();
+}
+function startRenameEx(id){
+  const items=document.getElementById('exerciseList').querySelectorAll('.ex-item');
+  const exs=allExercises();
+  const idx=exs.findIndex(e=>e.id===id);
+  if(idx<0) return;
+  const nameDiv=items[idx].querySelector('.ex-name');
+  const old=nameDiv.textContent;
+  nameDiv.outerHTML=`<input class="ex-name-inp" value="${old}" onblur="finishRenameEx('${id}',this.value)" onkeydown="if(event.key==='Enter')this.blur()" onclick="event.stopPropagation()">`;
+  items[idx].querySelector('.ex-name-inp').focus();
+}
+function finishRenameEx(id,val){
+  val=val.trim(); if(!val) return renderExercises();
+  const def=DEFAULT_EXERCISES.find(e=>e.id===id);
+  if(def){ if(!state.renamedEx) state.renamedEx={}; state.renamedEx[id]=val; }
+  else { const c=state.customExercises.find(e=>e.id===id); if(c) c.name=val; }
+  saveState(); renderExercises();
+}
+function removeEx(id){
+  const def=DEFAULT_EXERCISES.find(e=>e.id===id);
+  if(def){ if(!state.deletedEx) state.deletedEx=[]; if(!state.deletedEx.includes(id)) state.deletedEx.push(id); }
+  else { state.customExercises=state.customExercises.filter(e=>e.id!==id); }
+  delete state.exercises[id]; saveState(); renderExercises();
+}
+function addCustomEx(){
+  const inp=document.getElementById('exInput'), name=inp.value.trim();
+  if(!name) return;
+  state.customExercises.push({id:'cex_'+Date.now(),name,desc:'自定义',custom:true,deletable:true});
+  inp.value=''; saveState(); renderExercises(); showToast('已添加：'+name);
+}
+function updateExProgress(){
+  renderProgressBars();
+}
+
+function renderSkinHabits(){
+  const habs=allSkinHabits();
+  document.getElementById('skinHabitList').innerHTML=habs.map(h=>`
+    <div class="ex-item ${state.skinHabits[h.id]?'done':''}" onclick="toggleSkinHab('${h.id}')">
+      <div class="ex-check">${state.skinHabits[h.id]?'\u2713':''}</div>
+      <div style="flex:1">
+        <div class="ex-name">${h.name}</div>
+        ${h.desc?`<div class="ex-desc">${h.desc}</div>`:''}
+      </div>
+      <button class="ex-rename" onclick="event.stopPropagation();startRenameSkinHab('${h.id}')">改名</button>
+      ${(h.custom||h.deletable)?`<button class="ex-rm" onclick="event.stopPropagation();removeSkinHab('${h.id}')">×</button>`:''}
+    </div>`).join('');
+  updateSkinHabProgress();
+}
+function toggleSkinHab(id){state.skinHabits[id]=!state.skinHabits[id];saveState();renderSkinHabits();}
+function startRenameSkinHab(id){
+  const items=document.getElementById('skinHabitList').querySelectorAll('.ex-item');
+  const habs=allSkinHabits();
+  const idx=habs.findIndex(h=>h.id===id);
+  if(idx<0) return;
+  const nameDiv=items[idx].querySelector('.ex-name');
+  const old=nameDiv.textContent;
+  nameDiv.outerHTML=`<input class="ex-name-inp" value="${old}" onblur="finishRenameSkinHab('${id}',this.value)" onkeydown="if(event.key==='Enter')this.blur()" onclick="event.stopPropagation()">`;
+  items[idx].querySelector('.ex-name-inp').focus();
+}
+function finishRenameSkinHab(id,val){
+  val=val.trim(); if(!val) return renderSkinHabits();
+  const def=DEFAULT_SKIN_HABITS.find(h=>h.id===id);
+  if(def){ if(!state.renamedSkinHab) state.renamedSkinHab={}; state.renamedSkinHab[id]=val; }
+  else { const c=state.customSkinHabits.find(h=>h.id===id); if(c) c.name=val; }
+  saveState(); renderSkinHabits();
+}
+function removeSkinHab(id){
+  const def=DEFAULT_SKIN_HABITS.find(h=>h.id===id);
+  if(def){ if(!state.deletedSkinHab) state.deletedSkinHab=[]; if(!state.deletedSkinHab.includes(id)) state.deletedSkinHab.push(id); }
+  else { state.customSkinHabits=state.customSkinHabits.filter(h=>h.id!==id); }
+  delete state.skinHabits[id]; saveState(); renderSkinHabits();
+}
+function addCustomSkinHab(){
+  const inp=document.getElementById('skinHabInput'), name=inp.value.trim();
+  if(!name) return;
+  state.customSkinHabits.push({id:'csh_'+Date.now(),name,desc:'自定义',custom:true});
+  inp.value=''; saveState(); renderSkinHabits(); showToast('已添加：'+name);
+}
+function removeCustomSkinHab(id){
+  state.customSkinHabits=state.customSkinHabits.filter(h=>h.id!==id);
+  delete state.skinHabits[id]; saveState(); renderSkinHabits();
+}
+
+// ════════════════════════════════════════
+//  FRIDGE
+// ════════════════════════════════════════
+let activeFridgeCat='全部';
+const CAT_RULES=[
+  {cat:'蔬菜',kws:['菜','西兰花','菠菜','番茄','黄瓜','胡萝卜','土豆','茄子','白菜','豆角','青椒','洋葱','蒜','姜','葱','南瓜','生菜','口蘑','蘑菇']},
+  {cat:'肉/海鲜',kws:['肉','猪','牛','羊','鸡','鱼','虾','蟹','贝','鸭','排骨','蛋白']},
+  {cat:'水果',kws:['苹果','香蕉','橙','蓝莓','草莓','葡萄','西瓜','芒果','猕猴桃','桃','梨','柚','柠檬']},
+  {cat:'主食/粮',kws:['米','面','粉','燕麦','面包','吐司','馒头','包子','饺子']},
+  {cat:'乳制品',kws:['牛奶','奶','酸奶','奶酪','黄油']},
+  {cat:'调料',kws:['盐','酱','醋','油','糖','料酒','生抽','老抽','淀粉','胡椒','蚝油']},
+  {cat:'半成品',kws:['冷冻','即食','罐头','腌制','泡菜','豆腐']},
+];
+function guessCategory(name){
+  for(const r of CAT_RULES) for(const kw of r.kws) if(name.includes(kw)) return r.cat;
+  return '其他';
+}
+
+function renderFridge(){ renderCatTabs(); renderFridgeTags(); }
+function renderCatTabs(){
+  document.getElementById('catTabs').innerHTML=FRIDGE_CATS.map(c=>`
+    <button class="cat-tab ${activeFridgeCat===c?'active':''}" onclick="selectCat('${c}')">${c}</button>`).join('');
+}
+function selectCat(c){ activeFridgeCat=c; renderCatTabs(); renderFridgeTags(); }
+function renderFridgeTags(){
+  const el=document.getElementById('fridgeTags');
+  const items=activeFridgeCat==='全部'?state.fridge:state.fridge.filter(f=>f.category===activeFridgeCat);
+  if(!items.length){
+    el.innerHTML=`<div style="color:var(--text-muted);font-size:12px;padding:8px 0">${activeFridgeCat==='全部'?'还没有添加食材':'这个分类暂无食材'}</div>`;
+    return;
+  }
+  el.innerHTML=items.map(f=>`
+    <div class="ftag">
+      <span class="ftag-cat">${f.category}</span>${f.name}
+      <span class="ftag-rm" onclick="removeFridgeItem('${f.name}')">×</span>
+    </div>`).join('');
+}
+function addFridgeItem(){
+  const inp=document.getElementById('fridgeInput'), name=inp.value.trim();
+  if(!name) return;
+  if(state.fridge.find(f=>f.name===name)){showToast('已有此食材');inp.value='';return;}
+  const category=guessCategory(name);
+  state.fridge.push({name,category}); inp.value='';
+  saveState(); renderFridge(); showToast(`已添加：${name}（${category}）`);
+}
+function removeFridgeItem(name){
+  state.fridge=state.fridge.filter(f=>f.name!==name);
+  saveState(); renderFridge(); showToast(`${name} 已移除`);
+}
+
+// ════════════════════════════════════════
+//  SHOP
+// ════════════════════════════════════════
+function renderShop(){
+  if(!state.cart) state.cart=[];
+  // 动态排序：根据皮肤状态置顶相关分类 (#25)
+  const skin=state.skinState||[];
+  const cats=[
+    {id:'shopCore',   data:SHOP_DATA.core,   label:'🫛 控痘 & 抗炎核心', sub:'每周必备',     grad:'linear-gradient(135deg,#3d9963,#2d7a50)'},
+    {id:'shopBright', data:SHOP_DATA.bright, label:'✨ 淡痘印 & 提亮',   sub:'色素沉着专项', grad:'linear-gradient(135deg,#2d6cb0,#1e55a0)'},
+    {id:'shopEye',    data:SHOP_DATA.eye,    label:'🌙 黑眼圈 & 循环',   sub:'作息辅助',     grad:'linear-gradient(135deg,#9a4a20,#7a3a18)'},
+  ];
+  function catScore(cat){
+    if(cat.id==='shopCore'   && skin.some(s=>['新痘','出油多','闭口明显'].includes(s))) return 3;
+    if(cat.id==='shopBright' && skin.some(s=>['暗沉','痘在愈合'].includes(s)))          return 2;
+    if(cat.id==='shopEye'    && (skin.includes('红血丝明显')||isLateSleepShop()))       return 1;
+    return 0;
+  }
+  function isLateSleepShop(){
+    if(!state.sleep) return false;
+    const h=parseInt((state.sleep||'').split(':')[0]);
+    return h>=1&&h<6;
+  }
+  cats.sort((a,b)=>catScore(b)-catScore(a));
+  const container=document.getElementById('shopView');
+  const existing=container.querySelectorAll('.shop-cat');
+  existing.forEach(el=>el.remove());
+  const secEl=container.querySelector('.sec');
+  cats.forEach(cat=>{
+    const sc=catScore(cat);
+    const div=document.createElement('div');
+    div.className='shop-cat';
+    div.innerHTML=`
+      <div class="shop-hdr" style="background:${cat.grad}">
+        <span>${cat.label}${sc>0?' <span style="font-size:10px;background:rgba(255,255,255,.25);padding:1px 6px;border-radius:8px">推荐</span>':''}</span>
+        <span class="shop-sub">${cat.sub}</span>
+      </div>
+      <div class="shop-items" id="${cat.id}"></div>`;
+    container.insertBefore(div,secEl);
+    renderShopCat(cat.id, cat.data);
+  });
+  renderCart();
+}
+function renderShopCat(id,items){
+  document.getElementById(id).innerHTML=items.map(item=>`
+    <div class="shop-item ${state.cart.includes(item.name)?'in-cart':''}" onclick="toggleCart('${item.name}')">
+      <div class="scheck">${state.cart.includes(item.name)?'✓':''}</div>
+      <div class="sinfo">
+        <div class="sname">${item.name}</div>
+        <div class="sreason">${item.reason}</div>
+        <div class="sfreq">📅 ${item.freq}</div>
+      </div>
+    </div>`).join('');
+}
+function toggleCart(name){
+  if(!state.cart) state.cart=[];
+  const i=state.cart.indexOf(name);
+  if(i>-1) state.cart.splice(i,1); else state.cart.push(name);
+  saveState(); renderShop();
+}
+function renderCart(){
+  const el=document.getElementById('shopCart');
+  if(!state.cart||!state.cart.length){
+    el.innerHTML='<div style="color:var(--text-muted);font-size:12px">点击上方食材加入清单</div>';return;
+  }
+  el.innerHTML=state.cart.map(f=>`
+    <div class="ftag">${f}<span class="ftag-rm" onclick="toggleCart('${f}')">×</span></div>`).join('');
+}
+function copyShopList(){
+  if(!state.cart||!state.cart.length) return showToast('还没有选择任何食材');
+  copyToClipboard(`购物清单：\n${state.cart.map(i=>`· ${i}`).join('\n')}`,'购物清单已复制！');
+}
+
+// ════════════════════════════════════════
+//  PROGRESS BARS
+// ════════════════════════════════════════
+function renderProgressBars(){
+  const waterPct=Math.min(state.water/GOAL_WATER*100,100);
+  document.getElementById('waterPctLbl').textContent=Math.round(waterPct)+'%';
+  document.getElementById('waterProg').style.width=waterPct+'%';
+  const mealPct=Math.min((state.meals.filter(m=>!m.skipped).length/3)*100,100);
+  document.getElementById('mealPctLbl').textContent=Math.round(mealPct)+'%';
+  document.getElementById('mealProg').style.width=mealPct+'%';
+  const exs=allExercises(), hasAnyEx=exs.some(e=>state.exercises[e.id]);
+  const exPct=hasAnyEx?100:0;
+  document.getElementById('exPctLbl').textContent=exPct+'%';
+  document.getElementById('exProg').style.width=exPct+'%';
+}
+
+// ════════════════════════════════════════
+//  REPORT
+// ════════════════════════════════════════
+function renderReport(){
+  const waterPct=Math.min(state.water/GOAL_WATER*100,100);
+  const total=state.meals.filter(m=>!m.skipped).reduce((s,m)=>s+(parseInt(m.kcal)||0),0);
+  const exs=allExercises(), exDone=exs.filter(e=>state.exercises[e.id]).length;
+  const set=(id,txt,cls)=>{const el=document.getElementById(id);el.textContent=txt;el.className='rval'+(cls?' '+cls:'');};
+  set('rWater',`${state.water}ml / ${GOAL_WATER}ml`,waterPct>=100?'good':waterPct>=66?'warn':'bad');
+  set('rKcal',total?`${total} kcal`:'未记录',total?(total>=GOAL_KCAL_MIN&&total<=GOAL_KCAL_MAX?'good':'warn'):'');
+  const sleepTxt=state.sleep?(state.wakeup?state.sleep+' / '+state.wakeup:state.sleep):'未记录';
+  const sleepH=state.sleep?parseInt(state.sleep.split(':')[0]):null;
+  set('rSleep',sleepTxt,sleepH===null?'':sleepH<=23&&sleepH>=22?'good':sleepH<=1?'warn':'bad');
+  const hasEx=exs.some(e=>state.exercises[e.id]);
+  set('rEx', hasEx?'已运动':'未运动', hasEx?'good':'');
+  // fill bodyFeel
+  const bfEl=document.getElementById('bodyFeelInp');
+  if(bfEl && !bfEl._focused) bfEl.value=state.bodyFeel||'';
+  // ── 执行分（做了什么，而非达没达标）──
+  let score=0;
+  // 饮水：有记录+20，达标再+10
+  if(state.water>0){ score+=20; if(waterPct>=100) score+=10; }
+  // 饮食：有记录+20，在目标区间再+10
+  if(state.meals.filter(m=>!m.skipped).length>0){ score+=20; if(total>=GOAL_KCAL_MIN&&total<=GOAL_KCAL_MAX) score+=10; }
+  // 运动：有记录+20
+  if(hasEx) score+=20;
+  // 睡眠：有记录+10
+  if(state.sleep) score+=10;
+  // 睡眠改善加分：比昨天早睡 +10
+  const yest=Object.keys(state.sleepHistory||{}).sort().slice(-1)[0];
+  if(yest && state.sleep){
+    const toMins=t=>{const[h,m]=t.split(':').map(Number);return h*60+m;};
+    const todayMins=toMins(state.sleep), yestMins=toMins(state.sleepHistory[yest]);
+    // 凌晨时间统一加24h比较
+    const norm=t=>t<360?t+1440:t;
+    if(norm(todayMins)<norm(yestMins)) score+=10;
+  }
+  score=Math.min(score,100);
+  document.getElementById('scoreNum').textContent=score;
+  const off=276.5-(276.5*score/100);
+  const c=document.getElementById('scoreCircle');
+  c.style.strokeDashoffset=off;
+  c.style.stroke=score>=70?'var(--green-dk)':score>=40?'var(--green)':'var(--green-mid)';
+  // ── 健康分（客观状态）──
+  let hs=0;
+  if(waterPct>=100) hs+=25; else hs+=Math.round(waterPct*0.25);
+  if(total>=GOAL_KCAL_MIN&&total<=GOAL_KCAL_MAX) hs+=25; else if(total>0) hs+=12;
+  if(sleepH!==null){
+    const toM=t=>{const[h,m]=t.split(':').map(Number);return h<6?h*60+m+1440:h*60+m;};
+    const sm=toM(state.sleep);
+    if(sm<=30+1440) hs+=25; else if(sm<=120+1440) hs+=15; else if(sm<=180+1440) hs+=8; else hs+=2;
+  }
+  if(hasEx) hs+=25;
+  hs=Math.min(hs,100);
+  document.getElementById('healthNum').textContent=hs;
+  const hc=document.getElementById('healthCircle');
+  hc.style.strokeDashoffset=276.5-(276.5*hs/100);
+  hc.style.stroke=hs>=70?'var(--green-dk)':hs>=40?'var(--green)':'var(--green-mid)';
+  renderWeeklyHistory();
+}
+
+function toggleYesterday(){
+  const panel=document.getElementById('yesterdayPanel');
+  if(panel.style.display!=='none'){panel.style.display='none';return;}
+  const dh=state.dailyHistory||{};
+  const keys=Object.keys(dh).sort();
+  if(!keys.length){showToast('昨日数据将在明天自动生成');return;}
+  const yDate=keys[keys.length-1];
+  const y=dh[yDate];
+  const total=(y.meals||[]).filter(m=>!m.skipped).reduce((s,m)=>s+(parseInt(m.kcal)||0),0);
+  const mealTxt=(y.meals||[]).map(m=>m.skipped?`· ${m.type}：未吃`:`· ${m.type}${m.time?' '+m.time:''}：${m.content}（~${m.kcal||'?'}kcal）`).join('<br>')||'未记录';
+  const qualMap={1:'😴 差',2:'😐 一般',3:'😊 好'};
+  panel.style.display='block';
+  panel.innerHTML=`<div class="card" style="margin-top:8px;font-size:13px">
+    <div style="font-weight:700;margin-bottom:8px;color:var(--green-dk)">${yDate} 昨日数据</div>
+    <div style="color:var(--text-dim);font-size:12px;line-height:2">${mealTxt}</div>
+    <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">
+      <span>💧 ${y.water||0}ml</span>
+      <span>🍽 ${total||'—'}kcal</span>
+      <span>🌙 ${y.sleep||'—'} / ${y.wakeup||'—'}</span>
+      ${y.sleepQual?`<span>睡眠：${qualMap[y.sleepQual]||''}</span>`:''}
+      ${y.nap?`<span>补觉：${y.nap}</span>`:''}
+      ${y.steps?`<span>👟 ${y.steps}步</span>`:''}
+    </div>
+    ${y.bodyFeel?`<div style="margin-top:6px;color:var(--text-dim)">📝 ${y.bodyFeel}</div>`:''}
+    <button class="action-btn" style="margin-top:10px" onclick="copyYestReport('${yDate}')">📋 复制昨日日报</button>
+  </div>`;
+}
+function copyYestReport(yDate){
+  const y=(state.dailyHistory||{})[yDate];
+  if(!y){showToast('数据不存在');return;}
+  const total=(y.meals||[]).filter(m=>!m.skipped).reduce((s,m)=>s+(parseInt(m.kcal)||0),0);
+  const mealSummary=(y.meals||[]).map(m=>m.skipped?`  · ${m.type}：未吃`:`  · ${m.type}${m.time?' '+m.time:''}：${m.content}（~${m.kcal||'?'}kcal，抗炎${m.anti||'?'}/5）`).join('\n')||'  · 未记录';
+  const txt=`【健康日报 ${yDate}】\n━━━━━━━━━━━━━━\n💧 饮水：${y.water||0}ml / ${GOAL_WATER}ml\n🍽 总摄入：${total||'未统计'} kcal\n${mealSummary}\n🌙 入睡：${y.sleep||'—'}  起床：${y.wakeup||'—'}\n${y.steps?'👟 步数：'+y.steps+'步\n':''}${y.bodyFeel?'📝 体感：'+y.bodyFeel+'\n':''}━━━━━━━━━━━━━━\n请帮我分析这天的情况，给出建议。`;
+  copyToClipboard(txt,'昨日日报已复制！');
+}
+function copyReport(){
+  const d=new Date(), ds=`${d.getMonth()+1}月${d.getDate()}日`;
+  const total=state.meals.filter(m=>!m.skipped).reduce((s,m)=>s+(parseInt(m.kcal)||0),0);
+  const exs=allExercises(), hasEx=exs.some(e=>state.exercises[e.id]);
+  const mealSummary=state.meals.map(m=>m.skipped?`  · ${m.type}：未吃`:
+    `  · ${m.type}${m.time?' '+m.time:''}：${m.content}（~${m.kcal||'?'}kcal，抗炎${m.anti||'?'}/5）`).join('\n')||'  · 未记录';
+  const stepsTxt=state.steps?`  步数：${state.steps}步`:'';
+  const feelTxt=state.bodyFeel?`📝 体感：${state.bodyFeel}\n`:''; 
+  const text=`【健康日报 ${ds}】\n━━━━━━━━━━━━━━\n💧 饮水：${state.water}ml / ${GOAL_WATER}ml\n🍽 总摄入：${total||'未统计'} kcal\n${mealSummary}\n🌙 入睡：${state.sleep||'—'}  起床：${state.wakeup||'—'}\n💪 运动：${hasEx?'有':'未记录'}${stepsTxt}\n${feelTxt}━━━━━━━━━━━━━━\n请帮我分析今天的情况，给出明天的建议。`;
+  copyToClipboard(text,'日报已复制，去粘贴给 Claude！');
+}
+
+// ════════════════════════════════════════
+//  WEEKLY
+// ════════════════════════════════════════
+function saveWeekly(){
+  const weight=document.getElementById('wWeight').value;
+  const date=document.getElementById('wDate').value||todayStr();
+  const skin=document.getElementById('wSkin').value.trim();
+  const body=document.getElementById('wBody').value.trim();
+  if(!weight&&!skin&&!body) return showToast('请至少填写一项');
+  if(!state.weeklyLogs) state.weeklyLogs=[];
+  const idx=state.weeklyLogs.findIndex(l=>l.date===date);
+  const entry={date,weight:weight||null,skin,body};
+  if(idx>-1) state.weeklyLogs[idx]=entry; else state.weeklyLogs.unshift(entry);
+  saveState();
+  document.getElementById('wWeight').value='';
+  document.getElementById('wSkin').value='';
+  document.getElementById('wBody').value='';
+  renderWeeklyHistory();
+  showToast('本周记录已保存 ✓');
+}
+function renderWeeklyHistory(){
+  const el=document.getElementById('weeklyHistory');
+  const logs=state.weeklyLogs||[];
+  document.getElementById('copyWeeklyBtn').style.display=logs.length?'block':'none';
+  if(!logs.length){el.innerHTML='';return;}
+  el.innerHTML=logs.slice(0,8).map((l,i)=>`
+    <div class="whi">
+      <div class="whi-hdr">
+        <div class="whi-date">${l.date}${l.weight?' · ⚖️ '+l.weight+'kg':''}</div>
+        <button class="whi-rm" onclick="deleteWeekly(${i})">×</button>
+      </div>
+      ${l.skin?`<div class="whi-body">🌸 ${l.skin}</div>`:''}
+      ${l.body?`<div class="whi-body" style="color:var(--text-dim)">🦴 ${l.body}</div>`:''}
+    </div>`).join('');
+}
+function deleteWeekly(i){ state.weeklyLogs.splice(i,1); saveState(); renderWeeklyHistory(); }
+function copyWeeklyReport(){
+  const logs=(state.weeklyLogs||[]).slice(0,4);
+  if(!logs.length) return showToast('还没有周记录');
+  const text='【每周体征记录】\n'+logs.map(l=>`${l.date}${l.weight?' 体重'+l.weight+'kg':''}\n${l.skin?'皮肤：'+l.skin:''}\n${l.body?'身体：'+l.body:''}`.trim()).join('\n\n')+'\n\n请根据以上变化，帮我评估近期健康趋势，给出下周建议。';
+  copyToClipboard(text.trim(),'周报已复制！');
+}
+
+// ════════════════════════════════════════
+//  HEATMAP (#H #J)
+// ════════════════════════════════════════
+let _resetP=false, _resetT=null;
+function resetDay(){
+  if(_resetP){
+    clearTimeout(_resetT); _resetP=false;
+    state.water=0;state.waterHistory=[];state.drinks=[];state.meals=[];
+    state.sleep=null;state.wakeup=null;
+    state.skinState=[];state.exercises={};state.skinHabits={};
+    document.getElementById('sleepInput').value='';
+    document.getElementById('wakeInput').value='';
+    saveState();
+    renderWater();renderDrinks();renderMeals();renderCheckin();renderReport();renderProgressBars();
+    showToast('今日数据已重置');
+  } else {
+    _resetP=true;
+    showToast('再点一次确认重置今日数据');
+    _resetT=setTimeout(()=>{_resetP=false;},3000);
+  }
+}
+
+// ════════════════════════════════════════
+//  HEATMAP (#H #J)
+// ════════════════════════════════════════
+//  HEATMAP 近三个月 · 每月 2 行 × 16 格
+// ════════════════════════════════════════
+function renderHeatmap(containerId, type){
+  const el=document.getElementById(containerId);
+  if(!el) return;
+  const COLS=16; // 每行格子数
+  const today=todayStr();
+  const now=new Date();
+  let html='';
+
+  function cellCls(ds, isToday){
+    let cls='hm-cell'+(isToday?' hm-today':'');
+    if(ds>today) return cls; // 未来：仅描边
+    if(type==='exercise'){
+      const done=isToday
+        ?allExercises().some(e=>state.exercises[e.id])
+        :(state.exerciseHistory||{})[ds];
+      if(done) cls+=' hm-done';
+    } else if(type==='sleep'){
+      const t=isToday?state.sleep:(state.sleepHistory||{})[ds];
+      if(t){
+        const h=parseInt(t.split(':')[0]), m=parseInt(t.split(':')[1]||0);
+        const mins=h*60+m;
+        if(mins<=30) cls+=' hm-sleep-lt';
+        else if(mins<=120) cls+=' hm-sleep-md';
+        else cls+=' hm-sleep-dk';
+      }
+    }
+    return cls;
+  }
+
+  for(let mo=-1;mo<=0;mo++){
+    const d=new Date(now.getFullYear(),now.getMonth()+mo,1);
+    const y=d.getFullYear(), m=d.getMonth()+1;
+    const dim=new Date(y,m,0).getDate(); // 当月天数
+    const mLbl=m+'月';
+    // 填充 32 格（2行×16），多出的用 hm-pad
+    const total=COLS*2;
+    let row1='', row2='';
+    for(let i=0;i<total;i++){
+      const day=i+1;
+      if(day<=dim){
+        const ds=`${y}-${String(m).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+        const c=`<div class="${cellCls(ds,ds===today)}"></div>`;
+        if(i<COLS) row1+=c; else row2+=c;
+      } else {
+        const pad='<div class="hm-cell hm-pad"></div>';
+        if(i<COLS) row1+=pad; else row2+=pad;
+      }
+    }
+    html+=`<div class="hm-month-block">` +
+      `<div class="hm-month-row"><div class="hm-month-lbl">${mLbl}</div><div class="hm-cells">${row1}</div></div>` +
+      `<div class="hm-month-row"><div class="hm-month-spacer"></div><div class="hm-cells">${row2}</div></div>` +
+    `</div>`;
+  }
+  el.innerHTML=html;
+}
+
+
+// ════════════════════════════════════════
+//  SPENDING
+// ════════════════════════════════════════
+let _selectedSpendCat='外卖';
+function selectSpendCat(el, cat){
+  document.querySelectorAll('.spend-cat').forEach(b=>b.classList.remove('active'));
+  el.classList.add('active');
+  _selectedSpendCat=cat;
+}
+function addSpend(){
+  const amt=parseFloat(document.getElementById('spendAmt').value);
+  if(!amt||amt<=0) return showToast('请输入金额');
+  const note=document.getElementById('spendNote').value.trim();
+  if(!state.spending) state.spending=[];
+  state.spending.push({
+    date:todayStr(), cat:_selectedSpendCat,
+    amt:Math.round(amt*10)/10, note
+  });
+  saveState();
+  document.getElementById('spendAmt').value='';
+  document.getElementById('spendNote').value='';
+  renderSpending();
+  showToast(`已记录 ¥${amt.toFixed(1)}`);
+}
+function removeSpend(idx){
+  state.spending.splice(idx,1);
+  saveState(); renderSpending();
+}
+function renderSpending(){
+  if(!state.spending) state.spending=[];
+  const now=new Date(), ym=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  const thisMonth=state.spending.filter(s=>s.date.startsWith(ym));
+  const listEl=document.getElementById('spendList');
+  const sumEl=document.getElementById('spendSummary');
+  if(!thisMonth.length){ listEl.innerHTML='<div style="font-size:12px;color:var(--text-muted);padding:4px 0">暂无记录</div>'; sumEl.style.display='none'; renderMonthlyChart(); return; }
+  // list (latest first, all-time for scroll)
+  listEl.innerHTML=state.spending.slice().reverse().slice(0,20).map((s,i)=>{
+    const realIdx=state.spending.length-1-i;
+    return `<div class="spend-item">
+      <div><div class="spend-item-amt">¥${s.amt.toFixed(1)}</div><div class="spend-item-left">${s.cat}${s.note?' · '+s.note:''} · ${s.date.slice(5)}</div></div>
+      <button onclick="removeSpend(${realIdx})" style="background:none;border:none;color:var(--text-muted);font-size:18px;cursor:pointer;padding:0 4px">×</button>
+    </div>`;
+  }).join('');
+  // summary
+  const cats=['外卖','买菜食材','饮料','聚餐','保健品补剂'];
+  const totals=cats.map(c=>({c,v:thisMonth.filter(s=>s.cat===c).reduce((a,s)=>a+s.amt,0)})).filter(x=>x.v>0);
+  const grandTotal=thisMonth.reduce((a,s)=>a+s.amt,0);
+  sumEl.style.display='block';
+  sumEl.innerHTML=`<div style="font-size:11px;color:var(--text-dim);margin-bottom:6px">本月合计</div>`
+    +totals.map(x=>`<div style="display:flex;justify-content:space-between;font-size:13px;padding:2px 0"><span style="color:var(--text-dim)">${x.c}</span><span>¥${x.v.toFixed(1)}</span></div>`).join('')
+    +`<div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700;padding-top:6px;margin-top:4px;border-top:1px solid var(--border)"><span>总计</span><span style="color:var(--green-dk)">¥${grandTotal.toFixed(1)}</span></div>`;
+  renderMonthlyChart();
+}
+
+// ════════════════════════════════════════
+//  MONTHLY SPENDING CHART
+// ════════════════════════════════════════
+const SPEND_CATS   = ['外卖','买菜食材','饮料','聚餐','保健品补剂'];
+const SPEND_COLORS = ['#6db88e','#f5a623','#9dd0b4','#9b72d4','#e05252'];
+
+function renderMonthlyChart(){
+  if(!state.spending) return;
+  const el=document.getElementById('monthlyChart');
+  if(!el) return;
+
+  // 按月分组
+  const byMonth={};
+  state.spending.forEach(s=>{
+    const ym=s.date.slice(0,7);
+    if(!byMonth[ym]) byMonth[ym]={};
+    byMonth[ym][s.cat]=(byMonth[ym][s.cat]||0)+s.amt;
+  });
+  const months=Object.keys(byMonth).sort().reverse(); // 最新月在前
+  if(!months.length){
+    el.innerHTML='<div style="font-size:12px;color:var(--text-muted);padding:4px 0">暂无历史数据</div>';
+    return;
+  }
+
+  el.innerHTML=months.map(ym=>{
+    const data=byMonth[ym];
+    const total=SPEND_CATS.reduce((s,c)=>s+(data[c]||0),0);
+    if(!total) return '';
+    const [y,m]=ym.split('-');
+    const label=`${parseInt(y)}年${parseInt(m)}月`;
+
+    // 堆叠条形段
+    const segs=SPEND_CATS.map((c,i)=>{
+      const v=data[c]||0;
+      if(!v) return '';
+      const pct=(v/total*100).toFixed(1);
+      return `<div class="stacked-seg" style="width:${pct}%;background:${SPEND_COLORS[i]}" title="${c} ¥${v.toFixed(1)}"></div>`;
+    }).join('');
+
+    // 图例（只显示有数据的分类）
+    const legend=SPEND_CATS.map((c,i)=>{
+      const v=data[c]||0;
+      if(!v) return '';
+      return `<div class="legend-item"><div class="legend-dot" style="background:${SPEND_COLORS[i]}"></div>${c} ¥${v.toFixed(0)}</div>`;
+    }).join('');
+
+    return `<div class="month-chart-block">
+      <div class="month-chart-hdr">
+        <span class="month-chart-lbl">${label}</span>
+        <span class="month-chart-total">¥${total.toFixed(1)}</span>
+      </div>
+      <div class="stacked-bar">${segs}</div>
+      <div class="month-chart-legend">${legend}</div>
+    </div>`;
+  }).join('');
+}
+
+// ════════════════════════════════════════
+//  UTILITIES
+// ════════════════════════════════════════
+function timeNow(){
+  const d=new Date();
+  return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+}
+
+function copyToClipboard(text, msg){
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(text).then(()=>showToast(msg)).catch(()=>fallbackCopy(text,msg));
+  } else { fallbackCopy(text,msg); }
+}
+function fallbackCopy(text,msg){
+  const ta=document.createElement('textarea');
+  ta.value=text; ta.style.cssText='position:fixed;left:-9999px;top:-9999px;opacity:0;font-size:12px';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  try{ document.execCommand('copy')?showToast(msg):showToast('请手动复制'); }
+  catch{ showToast('请手动复制'); }
+  document.body.removeChild(ta);
+}
+
+let _toastTimer=null;
+function showToast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(_toastTimer);
+  _toastTimer=setTimeout(()=>t.classList.remove('show'),2500);
+}
+
+// ════════════════════════════════════════
+//  START
+// ════════════════════════════════════════
+init();
+</script>
+</body>
+</html>
